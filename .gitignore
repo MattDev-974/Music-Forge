@@ -1,0 +1,30 @@
+# Données privées / générées à l'exécution
+logs/
+temp/
+quarantine/
+*.log
+config/settings.toml
+config/processed_zips.tsv
+
+# Runtime Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+
+# Distribution PyInstaller (binaires lourds, à publier en Release)
+/_internal/
+/lib/
+/bin/*.bin
+/NavidromeMusicForge
+/build/
+/dist/
+*.spec
+
+# Système / éditeurs
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/

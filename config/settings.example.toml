@@ -1,0 +1,9 @@
+version = 1
+
+[paths]
+# Dossier contenant les ZIP d'entrée à traiter
+input_dir = "/chemin/vers/Input"
+# Bibliothèque musicale pour Navidrome
+music_dir = "/chemin/vers/Output"
+# Dossier des archives ZIP propres
+archive_dir = "/chemin/vers/Archive"

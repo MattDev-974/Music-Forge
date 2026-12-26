@@ -1,0 +1,755 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Navidrome Music Forge — lanceur unique et configuration portable."""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import os
+import shutil
+import subprocess
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+try:
+    import tomllib
+except ModuleNotFoundError:  # Python 3.10
+    tomllib = None  # type: ignore[assignment]
+
+import import_zip as engine
+
+APP_NAME = "Navidrome Music Forge"
+APP_SHORT = "NavidromeMusicForge"
+CONFIG_VERSION = 1
+
+
+class ConfigError(RuntimeError):
+    pass
+
+
+@dataclass
+class Settings:
+    input_dir: Path
+    music_dir: Path
+    archive_dir: Path
+
+
+def get_app_dir() -> Path:
+    """Dossier de l'application, jamais le répertoire courant."""
+    override = os.environ.get("NMF_APP_DIR")
+    if override:
+        return Path(override).expanduser().resolve()
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parent.parent
+
+
+def config_path(app_dir: Path) -> Path:
+    return app_dir / "config" / "settings.toml"
+
+
+def internal_dirs(app_dir: Path) -> dict[str, Path]:
+    return {
+        "config": app_dir / "config",
+        "temp": app_dir / "temp",
+        "logs": app_dir / "logs",
+        "quarantine": app_dir / "quarantine",
+        "bin": app_dir / "bin",
+    }
+
+
+def ensure_internal_dirs(app_dir: Path) -> None:
+    dirs = internal_dirs(app_dir)
+    for path in dirs.values():
+        path.mkdir(parents=True, exist_ok=True)
+    (dirs["quarantine"] / "input").mkdir(exist_ok=True)
+    (dirs["quarantine"] / "reports").mkdir(exist_ok=True)
+    (dirs["quarantine"] / "recovery").mkdir(exist_ok=True)
+
+
+def toml_string(value: str) -> str:
+    return json.dumps(str(value), ensure_ascii=False)
+
+
+def load_settings(app_dir: Path) -> Settings | None:
+    path = config_path(app_dir)
+    if not path.is_file():
+        return None
+    if tomllib is None:
+        raise ConfigError("Lecture TOML impossible (Python sans tomllib).")
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        raise ConfigError(f"Configuration illisible : {exc}") from exc
+    paths = data.get("paths")
+    if not isinstance(paths, dict):
+        raise ConfigError("La section [paths] est absente.")
+    values = []
+    for key in ("input_dir", "music_dir", "archive_dir"):
+        value = paths.get(key)
+        if not isinstance(value, str) or not value.strip():
+            raise ConfigError(f"Le chemin « {key} » est absent ou vide.")
+        values.append(Path(value).expanduser().resolve())
+    return Settings(*values)
+
+
+def save_settings(app_dir: Path, settings: Settings) -> None:
+    path = config_path(app_dir)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists():
+        backup = path.with_name(path.name + ".bak")
+        try:
+            shutil.copy2(path, backup)
+        except OSError as exc:
+            raise ConfigError(f"Sauvegarde de la configuration impossible : {exc}") from exc
+    content = (
+        f"version = {CONFIG_VERSION}\n\n"
+        "[paths]\n"
+        f"input_dir = {toml_string(settings.input_dir)}\n"
+        f"music_dir = {toml_string(settings.music_dir)}\n"
+        f"archive_dir = {toml_string(settings.archive_dir)}\n"
+    )
+    temporary = path.with_name(path.name + ".tmp")
+    try:
+        temporary.write_text(content, encoding="utf-8")
+        os.replace(temporary, path)
+    except OSError as exc:
+        temporary.unlink(missing_ok=True)
+        raise ConfigError(f"Écriture de la configuration impossible : {exc}") from exc
+
+
+def is_within(child: Path, parent: Path) -> bool:
+    try:
+        return child.resolve().is_relative_to(parent.resolve())
+    except (OSError, ValueError):
+        return False
+
+
+def validate_settings(settings: Settings) -> list[str]:
+    errors: list[str] = []
+    if not settings.input_dir.is_dir():
+        errors.append(f"Le dossier d'entrée n'existe pas : {settings.input_dir}")
+    if settings.input_dir.resolve() == settings.music_dir.resolve():
+        errors.append("Le dossier d'entrée et la bibliothèque sont identiques.")
+    if settings.input_dir.resolve() == settings.archive_dir.resolve():
+        errors.append("Le dossier d'entrée et les archives sont identiques.")
+    if settings.music_dir.resolve() == settings.archive_dir.resolve():
+        errors.append("La bibliothèque et les archives sont identiques.")
+    if is_within(settings.input_dir, settings.music_dir):
+        errors.append("Le dossier d'entrée ne doit pas être dans la bibliothèque Navidrome.")
+    if is_within(settings.input_dir, settings.archive_dir):
+        errors.append("Le dossier d'entrée ne doit pas être dans les archives.")
+    if is_within(settings.music_dir, settings.input_dir):
+        errors.append("La bibliothèque ne doit pas être dans le dossier d'entrée.")
+    if is_within(settings.archive_dir, settings.input_dir):
+        errors.append("Les archives ne doivent pas être dans le dossier d'entrée.")
+    if is_within(settings.archive_dir, settings.music_dir):
+        errors.append("Les archives ne doivent pas être dans la bibliothèque Navidrome.")
+    if is_within(settings.music_dir, settings.archive_dir):
+        errors.append("La bibliothèque Navidrome ne doit pas être dans les archives.")
+    for label, path in (("bibliothèque", settings.music_dir), ("archives", settings.archive_dir)):
+        parent = path if path.exists() else path.parent
+        if not parent.is_dir():
+            errors.append(f"Le parent du dossier {label} n'existe pas : {parent}")
+        elif not os.access(parent, os.W_OK):
+            errors.append(f"Le dossier {label} n'est pas accessible en écriture : {parent}")
+    return errors
+
+
+def require_valid(settings: Settings) -> None:
+    errors = validate_settings(settings)
+    if errors:
+        raise ConfigError("\n".join(errors))
+
+
+def ensure_external_dirs(settings: Settings) -> None:
+    require_valid(settings)
+    settings.music_dir.mkdir(parents=True, exist_ok=True)
+    settings.archive_dir.mkdir(parents=True, exist_ok=True)
+
+
+def print_configuration(settings: Settings, app_dir: Path) -> None:
+    print("\nConfiguration active :")
+    print(f"  Entrée ZIP       : {settings.input_dir}")
+    print(f"  Sortie Navidrome : {settings.music_dir}")
+    print(f"  Sortie archives  : {settings.archive_dir}")
+    print("\nDonnées internes :")
+    print(f"  Temporaires      : {app_dir / 'temp'}")
+    print(f"  Journaux         : {app_dir / 'logs'}")
+    print(f"  Quarantaine      : {app_dir / 'quarantine'}")
+
+
+def ask(prompt: str, default_yes: bool = True) -> bool:
+    suffix = "[O/n]" if default_yes else "[o/N]"
+    try:
+        answer = input(f"{prompt} {suffix} ").strip().lower()
+    except EOFError:
+        return default_yes
+    if not answer:
+        return default_yes
+    return answer in {"o", "oui", "y", "yes"}
+
+
+def ask_path(prompt: str) -> Path | None:
+    value = input(f"{prompt}\nChemin : ").strip()
+    if not value:
+        return None
+    return Path(value).expanduser().resolve()
+
+
+def select_folder(title: str) -> Path | None:
+    """Sélecteur graphique système, avec repli texte."""
+    env = dict(os.environ)
+    if shutil.which("zenity") and (env.get("DISPLAY") or env.get("WAYLAND_DISPLAY")):
+        try:
+            result = subprocess.run(
+                ["zenity", "--file-selection", "--directory", f"--title={title}"],
+                capture_output=True, text=True, timeout=600, check=False,
+            )
+            if result.returncode == 0 and result.stdout.strip():
+                return Path(result.stdout.strip()).expanduser().resolve()
+            return None
+        except (OSError, subprocess.SubprocessError):
+            pass
+    if shutil.which("kdialog") and (env.get("DISPLAY") or env.get("WAYLAND_DISPLAY")):
+        try:
+            result = subprocess.run(
+                ["kdialog", "--getexistingdirectory", str(Path.home()), "--title", title],
+                capture_output=True, text=True, timeout=600, check=False,
+            )
+            if result.returncode == 0 and result.stdout.strip():
+                return Path(result.stdout.strip()).expanduser().resolve()
+            return None
+        except (OSError, subprocess.SubprocessError):
+            pass
+    try:
+        import tkinter as tk
+        from tkinter import filedialog
+        root = tk.Tk()
+        root.withdraw()
+        selected = filedialog.askdirectory(title=title, mustexist=True)
+        root.destroy()
+        if selected:
+            return Path(selected).expanduser().resolve()
+        return None
+    except Exception:
+        pass
+    return ask_path(f"{title} (sélection graphique indisponible)")
+
+
+def print_box(title: str, lines: list[str] | None = None) -> None:
+    engine.print_box(title, lines or [])
+
+
+def first_run(app_dir: Path) -> Settings | None:
+    print_box(APP_NAME + " — PREMIER LANCEMENT", [
+        "Sélectionnez les trois dossiers utilisés par l'application.",
+        "Vos choix seront enregistrés pour les prochains lancements.",
+    ])
+    labels = [
+        ("1/3", "Sélection du dossier contenant les ZIP", "Dossier des ZIP d'entrée"),
+        ("2/3", "Sélection de la bibliothèque Navidrome", "Bibliothèque musicale Navidrome"),
+        ("3/3", "Sélection du dossier des archives", "Dossier des archives ZIP propres"),
+    ]
+    paths: list[Path] = []
+    for number, label, title in labels:
+        print(f"\n[{number}] {label}...")
+        selected = select_folder(title)
+        if selected is None:
+            print("Sélection annulée.")
+            return None
+        paths.append(selected)
+    settings = Settings(*paths)
+    errors = validate_settings(settings)
+    if errors:
+        print("\nConfiguration invalide :")
+        for error in errors:
+            print(f"  - {error}")
+        return None
+    print("\nConfiguration :")
+    print(f"\n  Entrée ZIP       : {settings.input_dir}")
+    print(f"  Sortie Navidrome : {settings.music_dir}")
+    print(f"  Sortie archives  : {settings.archive_dir}")
+    if not ask("\nEnregistrer et commencer le traitement ?", True):
+        print("Configuration non enregistrée.")
+        return None
+    try:
+        save_settings(app_dir, settings)
+    except ConfigError as exc:
+        print(f"[ERREUR] {exc}")
+        return None
+    print(f"\nConfiguration enregistrée dans {config_path(app_dir)}")
+    return settings
+
+
+def configure(app_dir: Path, current: Settings | None) -> Settings | None:
+    print_box(APP_NAME + " — RECONFIGURATION")
+    values = {
+        "input": current.input_dir if current else None,
+        "music": current.music_dir if current else None,
+        "archive": current.archive_dir if current else None,
+    }
+    while True:
+        print("\n[1] Entrée ZIP       :", values["input"] or "(non défini)")
+        print("[2] Sortie Navidrome :", values["music"] or "(non défini)")
+        print("[3] Sortie archives  :", values["archive"] or "(non défini)")
+        print("\n  [1] Modifier l'entrée ZIP")
+        print("  [2] Modifier la sortie Navidrome")
+        print("  [3] Modifier la sortie des archives")
+        print("  [4] Modifier les trois dossiers")
+        print("  [E] Enregistrer")
+        print("  [Q] Annuler")
+        try:
+            choice = input("\nChoix : ").strip().lower()
+        except EOFError:
+            return None
+        if choice == "1":
+            selected = select_folder("Dossier des ZIP d'entrée")
+            if selected:
+                values["input"] = selected
+        elif choice == "2":
+            selected = select_folder("Bibliothèque musicale Navidrome")
+            if selected:
+                values["music"] = selected
+        elif choice == "3":
+            selected = select_folder("Dossier des archives ZIP propres")
+            if selected:
+                values["archive"] = selected
+        elif choice == "4":
+            for key, title in (
+                ("input", "Dossier des ZIP d'entrée"),
+                ("music", "Bibliothèque musicale Navidrome"),
+                ("archive", "Dossier des archives ZIP propres"),
+            ):
+                selected = select_folder(title)
+                if selected:
+                    values[key] = selected
+        elif choice in {"e", "enregistrer"}:
+            if not all(values.values()):
+                print("Les trois dossiers doivent être définis.")
+                continue
+            settings = Settings(values["input"], values["music"], values["archive"])
+            errors = validate_settings(settings)
+            if errors:
+                print("\nConfiguration invalide :")
+                for error in errors:
+                    print(f"  - {error}")
+                continue
+            print("\nRécapitulatif :")
+            print(f"  Entrée ZIP       : {settings.input_dir}")
+            print(f"  Sortie Navidrome : {settings.music_dir}")
+            print(f"  Sortie archives  : {settings.archive_dir}")
+            if not ask("Enregistrer cette configuration ?", True):
+                continue
+            try:
+                save_settings(app_dir, settings)
+            except ConfigError as exc:
+                print(f"[ERREUR] {exc}")
+                continue
+            print(f"Configuration enregistrée dans {config_path(app_dir)}")
+            return settings
+        elif choice in {"q", "quitter"}:
+            print("Reconfiguration annulée.")
+            return None
+
+
+def show_config(app_dir: Path) -> int:
+    try:
+        settings = load_settings(app_dir)
+    except ConfigError as exc:
+        print(f"[ERREUR] {exc}")
+        return 1
+    if settings is None:
+        print(f"Aucune configuration : {config_path(app_dir)}")
+        return 1
+    print(f"Fichier : {config_path(app_dir)}")
+    print(f"  Entrée ZIP       : {settings.input_dir}")
+    print(f"  Sortie Navidrome : {settings.music_dir}")
+    print(f"  Sortie archives  : {settings.archive_dir}")
+    return 0
+
+
+def ensure_tools(app_dir: Path) -> dict[str, str]:
+    bin_dir = app_dir / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    os.environ["PATH"] = str(bin_dir) + os.pathsep + os.environ.get("PATH", "")
+    tools: dict[str, str] = {}
+    for name in ("ffmpeg", "ffprobe"):
+        local = bin_dir / name
+        if local.is_file():
+            if not os.access(local, os.X_OK):
+                try:
+                    os.chmod(local, 0o755)
+                except OSError:
+                    pass
+            tools[name] = str(local)
+            continue
+        found = shutil.which(name)
+        if found:
+            tools[name] = found
+            continue
+        print(f"[ERREUR] {name} ou ffprobe est introuvable.\n")
+        print("Installez ces outils dans :")
+        print(f"\n    {bin_dir}/\n")
+        print("ou rendez-les disponibles dans le PATH.")
+        raise SystemExit(1)
+    return tools
+
+
+def make_layout(app_dir: Path, settings: Settings) -> engine.Layout:
+    return engine.Layout(
+        root=app_dir,
+        entree=settings.input_dir,
+        music=settings.music_dir,
+        archive=settings.archive_dir,
+        quarantine=app_dir / "quarantine" / "input",
+        logs=app_dir / "logs",
+        staging=app_dir / "temp",
+    )
+
+
+def handle_interrupted_jobs(app_dir: Path, dry_run: bool) -> None:
+    temp_dir = app_dir / "temp"
+    jobs = sorted([p for p in temp_dir.iterdir() if p.is_dir() and p.name.startswith("job-")]) if temp_dir.is_dir() else []
+    if not jobs:
+        return
+    print(f"\n[INFO] {len(jobs)} traitement(s) interrompu(s) détecté(s) dans {temp_dir}.")
+    if dry_run:
+        print("[INFO] Simulation : aucun dossier temporaire supprimé.")
+        return
+    if not sys.stdin.isatty():
+        print("[INFO] Dossiers temporaires conservés (exécution non interactive).")
+        return
+    try:
+        answer = input("Nettoyer ces dossiers temporaires ? [O/n] ").strip().lower()
+    except EOFError:
+        answer = "n"
+    if answer in {"", "o", "oui", "y", "yes"}:
+        for job in jobs:
+            shutil.rmtree(job, ignore_errors=True)
+        print("[OK] Dossiers temporaires nettoyés.")
+
+
+class ProcessedRegistry:
+    """Liste locale des ZIP déjà traités, sans les supprimer."""
+
+    HEADER = "# name\tsize\tmtime_ns\tsha256\tdate\tpath\n"
+
+    def __init__(self, app_dir: Path):
+        self.path = app_dir / "config" / "processed_zips.tsv"
+        self.keys: set[tuple[str, int, int]] = set()
+        if self.path.is_file():
+            try:
+                for line in self.path.read_text(encoding="utf-8").splitlines():
+                    if not line or line.startswith("#"):
+                        continue
+                    parts = line.split("\t")
+                    if len(parts) >= 3:
+                        try:
+                            self.keys.add((parts[0], int(parts[1]), int(parts[2])))
+                        except ValueError:
+                            continue
+            except OSError:
+                pass
+
+    @staticmethod
+    def key(path: Path) -> tuple[str, int, int]:
+        stat = path.stat()
+        return (path.name, stat.st_size, stat.st_mtime_ns)
+
+    def is_processed(self, path: Path) -> bool:
+        try:
+            return self.key(path) in self.keys
+        except OSError:
+            return False
+
+    def mark(self, path: Path, sha256: str) -> None:
+        try:
+            key = self.key(path)
+        except OSError:
+            return
+        if key in self.keys:
+            return
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        is_new = not self.path.exists()
+        line = "\t".join([
+            path.name.replace("\t", " "),
+            str(key[1]),
+            str(key[2]),
+            sha256,
+            dt.datetime.now().astimezone().isoformat(timespec="seconds"),
+            str(path).replace("\t", " "),
+        ]) + "\n"
+        try:
+            with self.path.open("a", encoding="utf-8") as handle:
+                if is_new:
+                    handle.write(self.HEADER)
+                handle.write(line)
+            self.keys.add(key)
+        except OSError as exc:
+            print(f"[ERREUR] Liste des traités non mise à jour : {exc}")
+
+
+def append_report(outcome: engine.Outcome, text: str) -> None:
+    if outcome.report_path is None or not outcome.report_path.is_file():
+        return
+    try:
+        with outcome.report_path.open("a", encoding="utf-8") as handle:
+            handle.write("\nDISPOSITION FINALE\n")
+            handle.write("-" * 72 + "\n")
+            handle.write(text.rstrip() + "\n")
+    except OSError:
+        pass
+
+
+def move_processed(path: Path, target_dir: Path) -> Path:
+    target_dir.mkdir(parents=True, exist_ok=True)
+    target = target_dir / path.name
+    if target.exists():
+        stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
+        target = target_dir / f"{path.stem}-{stamp}{path.suffix}"
+        counter = 2
+        while target.exists():
+            target = target_dir / f"{path.stem}-{stamp}-{counter}{path.suffix}"
+            counter += 1
+    shutil.move(str(path), str(target))
+    return target
+
+
+def delete_verified_input(path: Path, outcome: engine.Outcome) -> bool:
+    if not path.exists():
+        return False
+    try:
+        if outcome.input_sha256 and engine.sha256_file(path) != outcome.input_sha256:
+            print(f"[ERREUR] {path.name} a changé depuis l'import : non supprimé.")
+            append_report(outcome, "ZIP conservé : empreinte modifiée depuis l'import.")
+            return False
+        path.unlink()
+        print(f"[SUPPRIMÉ] {path.name}")
+        append_report(outcome, "ZIP supprimé après vérification.")
+        return True
+    except OSError as exc:
+        print(f"[ERREUR] Suppression impossible pour {path.name} : {exc}")
+        append_report(outcome, f"Échec de la suppression : {exc}")
+        return False
+
+
+def dispose_successful_zips(
+    successful: list[tuple[Path, engine.Outcome]],
+    settings: Settings,
+    app_dir: Path,
+    registry: ProcessedRegistry,
+    args: argparse.Namespace,
+) -> None:
+    if not successful or args.dry_run:
+        return
+    if args.delete_input:
+        for path, outcome in successful:
+            delete_verified_input(path, outcome)
+        return
+    if args.keep_input:
+        print("\nZIP d'entrée conservés (--keep-input).")
+        for _path, outcome in successful:
+            append_report(outcome, "ZIP conservé (--keep-input).")
+        return
+    if not sys.stdin.isatty():
+        print("\nZIP d'entrée conservés (exécution non interactive).")
+        for _path, outcome in successful:
+            append_report(outcome, "ZIP conservé (exécution non interactive).")
+        return
+
+    print_box("FIN DE TRAITEMENT", [f"{len(successful)} ZIP traité(s) avec succès."])
+    print("Que faire des ZIP d'entrée ?")
+    print(f"  [1] Déplacer vers {settings.input_dir / 'Traites'} (recommandé)")
+    print("  [2] Supprimer définitivement")
+    print("  [3] Laisser et marquer comme déjà traités")
+    print("  [4] Laisser sans marquer")
+    try:
+        choice = input("Choix [1] : ").strip().lower() or "1"
+    except EOFError:
+        choice = "4"
+
+    if choice in {"1", "d", "deplacer", "déplacer"}:
+        target_dir = settings.input_dir / "Traites"
+        for path, outcome in successful:
+            if not path.exists():
+                continue
+            try:
+                target = move_processed(path, target_dir)
+                print(f"[DÉPLACÉ] {path.name} -> {target}")
+                append_report(outcome, f"ZIP déplacé vers {target}")
+            except OSError as exc:
+                print(f"[ERREUR] Déplacement impossible pour {path.name} : {exc}")
+                append_report(outcome, f"Échec du déplacement : {exc}")
+    elif choice in {"2", "s", "supprimer"}:
+        if not ask(f"Supprimer définitivement {len(successful)} ZIP ?", default_yes=False):
+            print("Suppression annulée ; ZIP conservés.")
+            for _path, outcome in successful:
+                append_report(outcome, "ZIP conservé (suppression annulée).")
+            return
+        for path, outcome in successful:
+            delete_verified_input(path, outcome)
+    elif choice in {"3", "m", "marquer"}:
+        for path, outcome in successful:
+            if not path.exists():
+                continue
+            registry.mark(path, outcome.input_sha256)
+            print(f"[MARQUÉ] {path.name} (ne sera plus reprocessé)")
+            append_report(outcome, "ZIP conservé et marqué comme déjà traité.")
+    else:
+        print("ZIP laissés en place, sans marquage.")
+        for _path, outcome in successful:
+            append_report(outcome, "ZIP conservé sans marquage (sera retraité).")
+
+
+def run_import(layout: engine.Layout, settings: Settings, app_dir: Path, args: argparse.Namespace) -> int:
+    options = engine.Options(
+        dry_run=args.dry_run,
+        cleanup_input=False,
+        quarantine_errors=args.quarantine_errors,
+        convert_lossy=args.convert_lossy_to_flac,
+        alac_to_flac=args.alac_to_flac,
+        keep_staging=args.keep_staging,
+        verbose=args.verbose,
+    )
+    print_box(APP_NAME, ["ZIP musicaux → bibliothèque Navidrome + archives propres"])
+    print_configuration(settings, app_dir)
+    if args.dry_run:
+        print_box("SIMULATION — AUCUN FICHIER NE SERA MODIFIÉ")
+    print("\nRecherche des archives...")
+    registry = ProcessedRegistry(app_dir)
+    raw_inputs = engine.discover_inputs(layout)
+    inputs: list[tuple[str, Path]] = []
+    skipped: list[Path] = []
+    for kind, path in raw_inputs:
+        if kind == "folder" and path.name.casefold() in {"traites", "processed", "_traites"}:
+            continue
+        if kind == "zip" and registry.is_processed(path):
+            skipped.append(path)
+            continue
+        inputs.append((kind, path))
+    if skipped:
+        print(f"{len(skipped)} ZIP déjà marqué(s) comme traité(s) :")
+        for path in skipped[:10]:
+            print(f"  - {path.name}")
+        if len(skipped) > 10:
+            print(f"  … et {len(skipped) - 10} autre(s)")
+    if not inputs:
+        print(f"Aucune nouvelle entrée à traiter dans {settings.input_dir}.")
+        return 0
+    print(f"{len(inputs)} entrée(s) à traiter.")
+
+    codes: list[int] = []
+    successful_zips: list[tuple[Path, engine.Outcome]] = []
+    for kind, path in inputs:
+        outcome = engine.process_zip(path, layout, options) if kind == "zip" else engine.process_direct(path, layout, options)
+        codes.append(outcome.code)
+        if kind == "zip" and outcome.success:
+            successful_zips.append((path, outcome))
+    failures = [code for code in codes if code != 0]
+    success = len(codes) - len(failures)
+    print("\n" + "═" * (engine.BOX_WIDTH + 2))
+    print(f"Import(s) réussi(s) : {success}/{len(codes)}")
+    dispose_successful_zips(successful_zips, settings, app_dir, registry, args)
+    if not failures:
+        return 0
+    unique = sorted(set(failures))
+    return unique[0] if len(unique) == 1 else 1
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog=APP_SHORT,
+        description="Navidrome Music Forge — ZIP musicaux → bibliothèque Navidrome + archives propres.",
+    )
+    parser.add_argument("--dry-run", action="store_true", help="simulation complète, aucune modification")
+    parser.add_argument("--configure", action="store_true", help="modifier les trois dossiers")
+    parser.add_argument("--show-config", action="store_true", help="afficher la configuration")
+    input_group = parser.add_mutually_exclusive_group()
+    input_group.add_argument("--keep-input", action="store_true", help="conserver les ZIP bruts sans demander déplacement/suppression")
+    input_group.add_argument("--delete-input", action="store_true", help="supprimer les ZIP après réussite, sans demander")
+    parser.add_argument("--quarantine-errors", action="store_true", help="déplacer les ZIP en erreur dans quarantine/input")
+    parser.add_argument("--rebuild-archives", action="store_true", help="recréer les ZIP propres depuis la bibliothèque")
+    parser.add_argument("--verify-archives", action="store_true", help="vérifier la bibliothèque et les archives")
+    parser.add_argument("--convert-lossy-to-flac", action="store_true", help="autoriser explicitement lossy → FLAC")
+    parser.add_argument("--alac-to-flac", action="store_true", help="convertir l'ALAC en FLAC")
+    parser.add_argument("--keep-staging", action="store_true", help="conserver temp/job-* en cas d'erreur")
+    parser.add_argument("--verbose", action="store_true")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    app_dir = get_app_dir()
+    try:
+        ensure_internal_dirs(app_dir)
+    except OSError as exc:
+        print(f"[ERREUR] Dossier de l'application non accessible : {exc}")
+        return 1
+
+    if args.show_config:
+        return show_config(app_dir)
+
+    try:
+        settings = load_settings(app_dir)
+    except ConfigError as exc:
+        if not args.configure:
+            print(f"[ERREUR] {exc}")
+            print(f"Lancez « {APP_SHORT} --configure » pour définir une configuration valide.")
+            return 1
+        settings = None
+
+    if args.configure:
+        new_settings = configure(app_dir, settings)
+        if new_settings is None:
+            return 0
+        settings = new_settings
+        if not ask("Lancer le traitement maintenant ?", True):
+            return 0
+    elif settings is None:
+        if args.dry_run:
+            print(f"[ERREUR] Aucune configuration. Lancez d'abord « {APP_SHORT} » sans --dry-run.")
+            return 1
+        settings = first_run(app_dir)
+        if settings is None:
+            return 1
+
+    try:
+        ensure_external_dirs(settings)
+    except ConfigError as exc:
+        print(f"[ERREUR] {exc}")
+        return 1
+
+    if args.rebuild_archives and args.verify_archives:
+        print("[ERREUR] --rebuild-archives et --verify-archives sont incompatibles.")
+        return 1
+
+    layout = make_layout(app_dir, settings)
+    try:
+        ensure_tools(app_dir)
+    except SystemExit as exc:
+        return int(exc.code or 1)
+
+    handle_interrupted_jobs(app_dir, args.dry_run)
+
+    options = engine.Options(
+        dry_run=args.dry_run,
+        cleanup_input=False,
+        quarantine_errors=args.quarantine_errors,
+        convert_lossy=args.convert_lossy_to_flac,
+        alac_to_flac=args.alac_to_flac,
+        keep_staging=args.keep_staging,
+        verbose=args.verbose,
+    )
+    if args.verify_archives:
+        return engine.verify_archives(layout, options)
+    if args.rebuild_archives:
+        return engine.rebuild_archives(layout, options)
+    return run_import(layout, settings, app_dir, args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
