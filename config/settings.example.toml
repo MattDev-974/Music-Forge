@@ -3,7 +3,7 @@ version = 1
 [paths]
 # Dossier contenant les ZIP d'entrée à traiter
 input_dir = "/chemin/vers/Input"
-# Bibliothèque musicale pour Navidrome
+# Bibliothèque musicale de destination
 music_dir = "/chemin/vers/Output"
 # Dossier des archives ZIP propres
 archive_dir = "/chemin/vers/Archive"

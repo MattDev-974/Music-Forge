@@ -1,26 +1,37 @@
 # Données privées / générées à l'exécution
-logs/
-temp/
-quarantine/
+/config/settings.toml
+/config/processed_zips.tsv
+/logs/
+/temp/
+/quarantine/
 *.log
-config/settings.toml
-config/processed_zips.tsv
 
 # Runtime Python
 __pycache__/
 *.py[cod]
 *$py.class
+*.egg-info/
 .venv/
 venv/
+.ruff_cache/
+.pytest_cache/
+.mypy_cache/
+.coverage
+htmlcov/
 
-# Distribution PyInstaller (binaires lourds, à publier en Release)
+# Build / distribution
 /_internal/
 /lib/
-/bin/*.bin
+/bin/
 /NavidromeMusicForge
+/MusicForge
 /build/
 /dist/
 *.spec
+
+# Secrets et configuration locale
+.env
+.env.*
 
 # Système / éditeurs
 .DS_Store

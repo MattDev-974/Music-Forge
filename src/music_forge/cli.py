@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Navidrome Music Forge — lanceur unique et configuration portable."""
+"""Music Forge — lanceur unique et configuration portable."""
 
 from __future__ import annotations
 
@@ -19,10 +19,11 @@ try:
 except ModuleNotFoundError:  # Python 3.10
     tomllib = None  # type: ignore[assignment]
 
-import import_zip as engine
+from . import __version__ as APP_VERSION
+from . import importer as engine
 
-APP_NAME = "Navidrome Music Forge"
-APP_SHORT = "NavidromeMusicForge"
+APP_NAME = "Music Forge"
+APP_SHORT = "MusicForge"
 CONFIG_VERSION = 1
 
 
@@ -37,14 +38,23 @@ class Settings:
     archive_dir: Path
 
 
+def get_version() -> str:
+    """Version de Music Forge."""
+    return APP_VERSION
+
+
 def get_app_dir() -> Path:
     """Dossier de l'application, jamais le répertoire courant."""
-    override = os.environ.get("NMF_APP_DIR")
+    override = os.environ.get("MUSIC_FORGE_APP_DIR") or os.environ.get("NMF_APP_DIR")
     if override:
         return Path(override).expanduser().resolve()
     if getattr(sys, "frozen", False):
         return Path(sys.executable).resolve().parent
-    return Path(__file__).resolve().parent.parent
+    source_root = Path(__file__).resolve().parents[2]
+    if (source_root / "pyproject.toml").is_file():
+        return source_root
+    data_home = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share"))
+    return (data_home / "music-forge").resolve()
 
 
 def config_path(app_dir: Path) -> Path:
@@ -139,7 +149,7 @@ def validate_settings(settings: Settings) -> list[str]:
     if settings.music_dir.resolve() == settings.archive_dir.resolve():
         errors.append("La bibliothèque et les archives sont identiques.")
     if is_within(settings.input_dir, settings.music_dir):
-        errors.append("Le dossier d'entrée ne doit pas être dans la bibliothèque Navidrome.")
+        errors.append("Le dossier d'entrée ne doit pas être dans la bibliothèque musicale.")
     if is_within(settings.input_dir, settings.archive_dir):
         errors.append("Le dossier d'entrée ne doit pas être dans les archives.")
     if is_within(settings.music_dir, settings.input_dir):
@@ -147,9 +157,9 @@ def validate_settings(settings: Settings) -> list[str]:
     if is_within(settings.archive_dir, settings.input_dir):
         errors.append("Les archives ne doivent pas être dans le dossier d'entrée.")
     if is_within(settings.archive_dir, settings.music_dir):
-        errors.append("Les archives ne doivent pas être dans la bibliothèque Navidrome.")
+        errors.append("Les archives ne doivent pas être dans la bibliothèque musicale.")
     if is_within(settings.music_dir, settings.archive_dir):
-        errors.append("La bibliothèque Navidrome ne doit pas être dans les archives.")
+        errors.append("La bibliothèque musicale ne doit pas être dans les archives.")
     for label, path in (("bibliothèque", settings.music_dir), ("archives", settings.archive_dir)):
         parent = path if path.exists() else path.parent
         if not parent.is_dir():
@@ -174,7 +184,7 @@ def ensure_external_dirs(settings: Settings) -> None:
 def print_configuration(settings: Settings, app_dir: Path) -> None:
     print("\nConfiguration active :")
     print(f"  Entrée ZIP       : {settings.input_dir}")
-    print(f"  Sortie Navidrome : {settings.music_dir}")
+    print(f"  Sortie musicale : {settings.music_dir}")
     print(f"  Sortie archives  : {settings.archive_dir}")
     print("\nDonnées internes :")
     print(f"  Temporaires      : {app_dir / 'temp'}")
@@ -251,7 +261,7 @@ def first_run(app_dir: Path) -> Settings | None:
     ])
     labels = [
         ("1/3", "Sélection du dossier contenant les ZIP", "Dossier des ZIP d'entrée"),
-        ("2/3", "Sélection de la bibliothèque Navidrome", "Bibliothèque musicale Navidrome"),
+        ("2/3", "Sélection de la bibliothèque musicale", "Bibliothèque musicale"),
         ("3/3", "Sélection du dossier des archives", "Dossier des archives ZIP propres"),
     ]
     paths: list[Path] = []
@@ -271,7 +281,7 @@ def first_run(app_dir: Path) -> Settings | None:
         return None
     print("\nConfiguration :")
     print(f"\n  Entrée ZIP       : {settings.input_dir}")
-    print(f"  Sortie Navidrome : {settings.music_dir}")
+    print(f"  Sortie musicale : {settings.music_dir}")
     print(f"  Sortie archives  : {settings.archive_dir}")
     if not ask("\nEnregistrer et commencer le traitement ?", True):
         print("Configuration non enregistrée.")
@@ -294,10 +304,10 @@ def configure(app_dir: Path, current: Settings | None) -> Settings | None:
     }
     while True:
         print("\n[1] Entrée ZIP       :", values["input"] or "(non défini)")
-        print("[2] Sortie Navidrome :", values["music"] or "(non défini)")
+        print("[2] Sortie musicale :", values["music"] or "(non défini)")
         print("[3] Sortie archives  :", values["archive"] or "(non défini)")
         print("\n  [1] Modifier l'entrée ZIP")
-        print("  [2] Modifier la sortie Navidrome")
+        print("  [2] Modifier la sortie musicale")
         print("  [3] Modifier la sortie des archives")
         print("  [4] Modifier les trois dossiers")
         print("  [E] Enregistrer")
@@ -311,7 +321,7 @@ def configure(app_dir: Path, current: Settings | None) -> Settings | None:
             if selected:
                 values["input"] = selected
         elif choice == "2":
-            selected = select_folder("Bibliothèque musicale Navidrome")
+            selected = select_folder("Bibliothèque musicale")
             if selected:
                 values["music"] = selected
         elif choice == "3":
@@ -321,7 +331,7 @@ def configure(app_dir: Path, current: Settings | None) -> Settings | None:
         elif choice == "4":
             for key, title in (
                 ("input", "Dossier des ZIP d'entrée"),
-                ("music", "Bibliothèque musicale Navidrome"),
+                ("music", "Bibliothèque musicale"),
                 ("archive", "Dossier des archives ZIP propres"),
             ):
                 selected = select_folder(title)
@@ -340,7 +350,7 @@ def configure(app_dir: Path, current: Settings | None) -> Settings | None:
                 continue
             print("\nRécapitulatif :")
             print(f"  Entrée ZIP       : {settings.input_dir}")
-            print(f"  Sortie Navidrome : {settings.music_dir}")
+            print(f"  Sortie musicale : {settings.music_dir}")
             print(f"  Sortie archives  : {settings.archive_dir}")
             if not ask("Enregistrer cette configuration ?", True):
                 continue
@@ -367,7 +377,7 @@ def show_config(app_dir: Path) -> int:
         return 1
     print(f"Fichier : {config_path(app_dir)}")
     print(f"  Entrée ZIP       : {settings.input_dir}")
-    print(f"  Sortie Navidrome : {settings.music_dir}")
+    print(f"  Sortie musicale : {settings.music_dir}")
     print(f"  Sortie archives  : {settings.archive_dir}")
     return 0
 
@@ -392,9 +402,10 @@ def ensure_tools(app_dir: Path) -> dict[str, str]:
             tools[name] = found
             continue
         print(f"[ERREUR] {name} ou ffprobe est introuvable.\n")
-        print("Installez ces outils dans :")
+        print("Installez FFmpeg (paquets ffmpeg / ffprobe) via votre gestionnaire")
+        print("de paquets, ou placez les exécutables dans :")
         print(f"\n    {bin_dir}/\n")
-        print("ou rendez-les disponibles dans le PATH.")
+        print("Ils doivent aussi être disponibles dans le PATH.")
         raise SystemExit(1)
     return tools
 
@@ -615,7 +626,7 @@ def run_import(layout: engine.Layout, settings: Settings, app_dir: Path, args: a
         keep_staging=args.keep_staging,
         verbose=args.verbose,
     )
-    print_box(APP_NAME, ["ZIP musicaux → bibliothèque Navidrome + archives propres"])
+    print_box(APP_NAME, ["ZIP musicaux → bibliothèque musicale + archives propres"])
     print_configuration(settings, app_dir)
     if args.dry_run:
         print_box("SIMULATION — AUCUN FICHIER NE SERA MODIFIÉ")
@@ -663,8 +674,9 @@ def run_import(layout: engine.Layout, settings: Settings, app_dir: Path, args: a
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog=APP_SHORT,
-        description="Navidrome Music Forge — ZIP musicaux → bibliothèque Navidrome + archives propres.",
+        description="Music Forge — ZIP musicaux → bibliothèque musicale + archives propres.",
     )
+    parser.add_argument("--version", action="version", version=f"%(prog)s {get_version()}")
     parser.add_argument("--dry-run", action="store_true", help="simulation complète, aucune modification")
     parser.add_argument("--configure", action="store_true", help="modifier les trois dossiers")
     parser.add_argument("--show-config", action="store_true", help="afficher la configuration")

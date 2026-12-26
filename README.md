@@ -1,58 +1,128 @@
-# Navidrome Music Forge
+# Music Forge
 
-**Navidrome Music Forge** transforme automatiquement des ZIP musicaux bruts en :
+**Music Forge** transforme automatiquement des ZIP musicaux bruts en :
 
-1. une bibliothèque décompressée et rangée pour Navidrome ;
+1. une bibliothèque décompressée et rangée pour un serveur musical
+   (compatible Navidrome, Jellyfin, Plex, etc.) ;
 2. des archives ZIP propres.
 
-L'application est **standalone** : Python, mutagen, ffmpeg et ffprobe sont
-embarqués dans ce dossier. Aucun paquet Python n'est à installer.
+Le projet est distribué sous licence **GPL-3.0-or-later**. Il utilise
+`ffmpeg` et `ffprobe`, qui doivent être installés sur la machine.
 
-## Lancement
+## Prérequis
 
-Ouvrez un terminal dans ce dossier et lancez :
+- Python **3.10 ou plus récent** (installation depuis les sources), ou une
+  version autonome fournie dans les Releases GitHub ;
+- `ffmpeg` et `ffprobe` disponibles dans le `PATH`.
+
+Installation de FFmpeg :
 
 ```bash
-./NavidromeMusicForge
+# Debian / Ubuntu
+sudo apt install ffmpeg
+
+# Fedora
+sudo dnf install ffmpeg
+
+# Arch Linux
+sudo pacman -S ffmpeg
 ```
 
-C'est le seul lanceur à utiliser. Les scripts internes (`app/`) ne doivent pas
-être lancés directement.
+## Installation
 
-## Premier lancement
+### Installation rapide (Linux x86_64)
 
-Au premier lancement, trois dossiers sont demandés avec le sélecteur du système :
+```bash
+curl -fsSL https://raw.githubusercontent.com/MattDev-974/Music-Forge/main/install.sh | bash
+```
+
+Le script télécharge la dernière Release, vérifie son empreinte SHA256, installe
+la commande `music-forge` dans `~/.local/bin` et conserve les données dans
+`~/.local/share/music-forge`.
+
+- **Mise à jour** : relancez exactement la même commande.
+- **Désinstallation** : ajoutez `--uninstall` (les données sont conservées) :
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/MattDev-974/Music-Forge/main/install.sh | bash -s -- --uninstall
+```
+
+Ajoutez `--purge` pour supprimer aussi la configuration et les journaux.
+
+### Installation manuelle (version autonome)
+
+Téléchargez l'archive Linux et son fichier `.sha256` depuis les
+[Releases](https://github.com/MattDev-974/Music-Forge/releases), vérifiez
+l'archive, décompressez-la, puis lancez :
+
+```bash
+sha256sum -c MusicForge-linux-x86_64.tar.gz.sha256
+tar xzf MusicForge-linux-x86_64.tar.gz
+cd MusicForge
+./MusicForge
+```
+
+FFmpeg reste nécessaire et n'est pas inclus dans l'archive.
+
+### Depuis les sources (recommandé pour le développement)
+
+Avec [uv](https://docs.astral.sh/uv/) :
+
+```bash
+git clone https://github.com/MattDev-974/Music-Forge.git
+cd Music-Forge
+uv sync --extra dev
+uv run music-forge --help
+```
+
+Avec `pip` :
+
+```bash
+git clone https://github.com/MattDev-974/Music-Forge.git
+cd Music-Forge
+python3 -m venv .venv
+. .venv/bin/activate
+pip install -e .
+music-forge --help
+```
+
+## Utilisation
+
+```bash
+music-forge                    # traitement normal
+music-forge --dry-run          # simulation, aucune modification
+music-forge --configure        # modifier les trois dossiers
+music-forge --show-config      # afficher la configuration
+music-forge --keep-input       # conserver sans demander quoi faire
+music-forge --delete-input     # supprimer après réussite, sans demander
+music-forge --quarantine-errors
+music-forge --rebuild-archives
+music-forge --verify-archives
+music-forge --version
+music-forge --help
+```
+
+### Premier lancement
+
+Au premier lancement, trois dossiers sont demandés avec le sélecteur du système
+(ou une saisie texte si l'interface graphique est indisponible) :
 
 1. dossier contenant les ZIP d'entrée ;
-2. bibliothèque musicale pour Navidrome ;
+2. bibliothèque musicale de destination ;
 3. dossier des archives ZIP propres.
 
-Les choix sont enregistrés dans :
+Les choix sont enregistrés dans `config/settings.toml` :
 
-```text
-config/settings.toml
-```
+- dans le dépôt, à la racine du projet ;
+- pour une installation `pip`, dans
+  `~/.local/share/music-forge/config/settings.toml` (ou `$XDG_DATA_HOME/music-forge`).
 
-Le traitement démarre immédiatement après confirmation. Les lancements suivants
-réutilisent la configuration sans reposer de questions.
+Le dossier de travail peut être forcé avec la variable
+`MUSIC_FORGE_APP_DIR` (`NMF_APP_DIR` reste accepté pour compatibilité).
 
-## Commandes
+### Gestion des ZIP d'entrée
 
-```bash
-./NavidromeMusicForge                    # traitement normal
-./NavidromeMusicForge --dry-run          # simulation, aucune modification
-./NavidromeMusicForge --configure        # modifier les trois dossiers
-./NavidromeMusicForge --show-config      # afficher la configuration
-./NavidromeMusicForge --keep-input       # conserver sans demander quoi faire
-./NavidromeMusicForge --delete-input     # supprimer après réussite, sans demander
-./NavidromeMusicForge --quarantine-errors
-./NavidromeMusicForge --rebuild-archives
-./NavidromeMusicForge --verify-archives
-./NavidromeMusicForge --help
-```
-
-Après un traitement réussi, le programme demande **à la fin** ce qu'il faut
-faire des ZIP d'entrée :
+Après un traitement réussi, le programme demande ce qu'il faut faire des ZIP :
 
 ```text
 [1] Déplacer vers Input/Traites (recommandé)
@@ -62,17 +132,11 @@ faire des ZIP d'entrée :
 ```
 
 Le choix par défaut est le déplacement vers `Traites/`, ce qui évite toute
-suppression tout en retirant les ZIP de la file d'entrée. Le dossier
-`Traites/` est ignoré aux lancements suivants.
+suppression tout en retirant les ZIP de la file d'entrée. Le dossier `Traites/`
+est ignoré aux lancements suivants.
 
-Le choix `[3]` conserve les ZIP dans `Input/` et les inscrit dans :
-
-```text
-config/processed_zips.tsv
-```
-
-Un ZIP marqué n'est plus retraité tant que son nom, sa taille et sa date de
-modification n'ont pas changé.
+Le choix `[3]` conserve les ZIP dans `Input/` et les inscrit dans
+`config/processed_zips.tsv`.
 
 En cas d'échec, le ZIP d'entrée n'est jamais déplacé ni supprimé.
 
@@ -88,9 +152,9 @@ Le ZIP propre contient un dossier racine au nom de l'album et utilise la
 compression `Stored` (les fichiers audio sont déjà compressés).
 
 Les archives sont regroupées à la racine de `Archive/` sous la forme
-`<nom du dossier artiste> - <nom du dossier album>.zip`, sans sous-dossier
-par artiste. Le nom d'artiste utilisé est celui du dossier existant dans
-la bibliothèque.
+`<nom du dossier artiste> - <nom du dossier album>.zip`, sans sous-dossier par
+artiste. Le nom d'artiste utilisé est celui du dossier existant dans la
+bibliothèque.
 
 ## Formats
 
@@ -104,25 +168,39 @@ la bibliothèque.
 Les tags principaux, pochettes, PDF et `.lrc` sont conservés et normalisés.
 Les albums multi-disques utilisent `CD1`, `CD2`, etc.
 
-## Dossiers internes
-
-Tout reste dans le dossier de l'application :
+## Dossiers de travail
 
 ```text
-config/settings.toml     configuration
-temp/                   traitements temporaires
-logs/                   rapports
-quarantine/             ZIP en erreur (input/, reports/, recovery/)
-bin/ffmpeg, bin/ffprobe binaires embarqués
-lib/                    bibliothèques nécessaires à ffmpeg
+config/settings.toml     configuration locale (ignorée par Git)
+temp/                    traitements temporaires
+logs/                    rapports (ignorés par Git)
+quarantine/              ZIP en erreur (input/, reports/, recovery/)
 ```
 
-Le dossier peut être déplacé ou copié ; les chemins de musique configurés
-restent externes.
+## Développement
 
-## Notes
+```bash
+uv sync --extra dev
+uv run ruff check .
+uv run pytest
+uv run music-forge --help
+```
 
-- Les anciens noms/Unicode NFD déjà présents dans la bibliothèque sont reconnus.
-- Aucune collision n'écrase un fichier existant.
-- Les rapports détaillés sont dans `logs/`.
-- En cas de problème avec ffmpeg, vérifier `bin/ffmpeg` et `bin/ffprobe`.
+Construction d'un exécutable Linux :
+
+```bash
+./scripts/build.sh
+```
+
+Le résultat est placé dans `dist/MusicForge/`. Le script utilise PyInstaller et
+nécessite que `ffmpeg` soit installé sur la machine de build pour les tests,
+mais ne l'embarque pas.
+
+## Licence et composants tiers
+
+- Music Forge : GPL-3.0-or-later, voir [`LICENSE`](LICENSE).
+- Inventaire des dépendances et licences :
+  [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md).
+
+Les noms de fichiers musicaux, les rapports et la configuration locale ne sont
+jamais versionnés.

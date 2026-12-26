@@ -1,0 +1,74 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "music-forge"
+description = "Transforme des ZIP musicaux en bibliothèque musicale rangée et en archives propres."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE"]
+authors = [{ name = "MattDev-974" }]
+keywords = ["music", "audio", "flac", "opus", "tags", "archive"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "License :: OSI Approved :: GNU General Public License v3 or later (GPLv3+)",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Multimedia :: Sound/Audio",
+]
+dependencies = ["mutagen>=1.47,<2"]
+dynamic = ["version"]
+
+[project.optional-dependencies]
+dev = [
+    "pyinstaller>=6.11,<7",
+    "pytest>=8.3,<9",
+    "ruff>=0.8,<1",
+]
+
+[project.scripts]
+music-forge = "music_forge.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/MattDev-974/Music-Forge"
+Issues = "https://github.com/MattDev-974/Music-Forge/issues"
+
+[tool.hatch.version]
+path = "src/music_forge/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/music_forge"]
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "/src/music_forge",
+    "/tests",
+    "/scripts",
+    "/packaging",
+    "/install.sh",
+    "/README.md",
+    "/LICENSE",
+    "/THIRD_PARTY_LICENSES.md",
+    "/pyproject.toml",
+]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I"]
+ignore = ["E501"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"

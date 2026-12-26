@@ -5,9 +5,9 @@ Trie, nettoie et convertit une bibliothèque musicale.
 
 Dépose tes albums extraits dans  Musique/Musique Extraite/  puis lance :
 
-    python3 new.py --dry-run             # simulation, aucune écriture
-    python3 new.py                       # bibliothèque FLAC (lossless)
-    python3 new.py --format opus         # bibliothèque Opus (normale)
+    python3 -m music_forge.media --dry-run             # simulation, aucune écriture
+    python3 -m music_forge.media                       # bibliothèque FLAC (lossless)
+    python3 -m music_forge.media --format opus         # bibliothèque Opus (normale)
 
 Deux profils de sortie sont disponibles :
 
@@ -32,7 +32,7 @@ Profil FLAC (lossless) :
 Profil Opus (normal) :
   - tout est converti en Opus 160 kbps VBR, 48 kHz, stéréo (downmix du multicanal) ;
   - les .opus déjà présents sont copiés sans réencodage ;
-  - idéal pour Navidrome sur mobile ou pour économiser la place.
+  - idéal pour un serveur musical sur mobile ou pour économiser la place.
 
 Dans les deux cas : tags et pochette intégrée conservés.
 
@@ -76,13 +76,15 @@ from mutagen.mp4 import MP4, MP4Cover, MP4FreeForm
 from mutagen.oggopus import OggOpus
 from mutagen.oggvorbis import OggVorbis
 
+from . import default_work_dir
+
 # ---------------------------------------------------------------------------
 # CONFIGURATION
 # ---------------------------------------------------------------------------
 
-# Dossiers par défaut : <racine>/Musique/... (le script est dans Music Copy/).
+# Dossiers par défaut : <racine>/Musique/... (le paquet est dans src/music_forge/).
 # Peuvent être remplacés par MUSIC_SOURCE / MUSIC_DEST ou --source / --dest.
-BASE_DIR = Path(__file__).resolve().parent.parent
+BASE_DIR = default_work_dir()
 SOURCE_DIR = Path(
     os.environ.get("MUSIC_SOURCE") or (BASE_DIR / "Musique" / "Musique Extraite")
 ).expanduser()
@@ -144,10 +146,8 @@ EXCEPTIONS_SEPARATEURS = [
 ]
 
 # Corrections de noms d'artistes (insensible à la casse).
-CORRECTIONS_ARTISTES = {
-    "t matt": "T-Matt",
-    "t.matt": "T-Matt",
-    "1t1": "1t1",
+CORRECTIONS_ARTISTES: dict[str, str] = {
+    # "alias": "Nom corrigé",
 }
 
 # Formats reconnus.
@@ -218,8 +218,8 @@ OPUS_APPLICATION = "audio"       # "audio" ou "voip"
 DEPLACER_SOURCE = False
 
 # Reconnaître un fichier déjà trié par l'ancienne version du script alors que
-# son nom a changé (ex. « 243 kmh » au lieu de « 243 km_h », artiste retiré au
-# milieu du titre, espace avant .flac). Évite de créer des doublons.
+# son nom a changé (ponctuation, artiste retiré du titre, espace avant
+# l'extension, etc.). Évite de créer des doublons.
 # Passe à False si tu préfères toujours recréer le nom « propre ».
 RECONNAITRE_ANCIENS_NOMS = True
 
@@ -399,8 +399,8 @@ def clean_title(title: str, *artists: str) -> str:
     """Retire un éventuel préfixe 'Artiste - ' ou '01 - ' du titre.
 
     Contrairement à l'ancienne version, on ne remplace plus l'artiste n'importe
-    où dans le titre : un titre comme « Lana » ne devient pas vide quand
-    l'artiste s'appelle « Lana Del Rey ».
+    où dans le titre : un titre court n'est pas vidé si l'artiste contient ce
+    mot.
     """
     title = clean_tag_text(title)
     for artist in artists:
@@ -1049,9 +1049,9 @@ def find_legacy_destination(album_dir: Path, meta: dict[str, str]) -> Path | Non
     """Retrouve un ancien fichier du même album et de la même piste.
 
     L'ancienne version du script produisait parfois des noms différents
-    (« 243 kmh » au lieu de « 243 km_h », artiste supprimé au milieu du titre,
-    espace avant l'extension…). Sans cette recherche, le nouveau script créerait un
-    doublon au lieu de reconnaître le fichier déjà trié.
+    (ponctuation, artiste supprimé du titre, espace avant l'extension…). Sans
+    cette recherche, le nouveau script créerait un doublon au lieu de
+    reconnaître le fichier déjà trié.
     """
     if not album_dir.is_dir():
         return None

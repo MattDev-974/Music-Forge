@@ -5,7 +5,7 @@ Importeur musical transactionnel.
 
 Entrée principale : Musique/Entree/*.zip
 Sorties :
-  Musique/Music/<Album Artist>/<Album>/...      bibliothèque Navidrome
+  Musique/Music/<Album Artist>/<Album>/...      bibliothèque musicale
   Musique/Archive/<Album Artist>/<Album>.zip   archives propres
   Musique/Logs/<nom>.log                       rapports
   Musique/A_verifier/                          imports en erreur
@@ -31,7 +31,6 @@ import shutil
 import stat
 import subprocess
 import sys
-import tempfile
 import time
 import unicodedata
 import zipfile
@@ -42,7 +41,8 @@ from pathlib import Path, PurePosixPath
 from typing import Iterable
 
 # Primitives fiables de l'ancien script : tags, pochettes, ffprobe, conversion.
-import new as core
+from . import default_work_dir
+from . import media as core
 
 core.EXTENSION_SORTIE = ".flac"
 core.SUPPRIMER_TAGS_PAROLES = False
@@ -52,7 +52,7 @@ core.APPLIQUER_DITHER = True
 core.TAG_ALIASES["tracktotal"] = ("tracktotal", "TRACKTOTAL", "TXXX:TRACKTOTAL")
 core.TAG_ALIASES["disctotal"] = ("disctotal", "DISCTOTAL", "TXXX:DISCTOTAL")
 
-BASE_DIR = Path(__file__).resolve().parent.parent
+BASE_DIR = default_work_dir()
 DEFAULT_ROOT = BASE_DIR / "Musique"
 
 AUDIO_EXTS = {
@@ -1031,8 +1031,8 @@ def write_tags(destination: Path, track: Track) -> None:
             _set_vorbis_tags(audio, track)
             audio.save()
         elif ext == ".mp3":
-            from mutagen.mp3 import MP3
             from mutagen.easyid3 import EasyID3
+            from mutagen.mp3 import MP3
             audio = MP3(destination)
             if audio.tags is None:
                 audio.add_tags()
