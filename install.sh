@@ -163,7 +163,7 @@ chmod 755 "$BIN_DIR/music-forge"
 cat > "$BIN_DIR/music-forge-update" <<EOF
 #!/usr/bin/env sh
 set -e
-curl -fsSL "https://raw.githubusercontent.com/$REPO/main/install.sh" | env MUSIC_FORGE_REPO="$REPO" MUSIC_FORGE_HOME="$ROOT" MUSIC_FORGE_DATA="$DATA" XDG_BIN_HOME="$BIN_DIR" bash
+curl -fsSL "https://github.com/$REPO/releases/latest/download/install.sh" | env MUSIC_FORGE_REPO="$REPO" MUSIC_FORGE_HOME="$ROOT" MUSIC_FORGE_DATA="$DATA" XDG_BIN_HOME="$BIN_DIR" bash
 EOF
 chmod 755 "$BIN_DIR/music-forge-update"
 

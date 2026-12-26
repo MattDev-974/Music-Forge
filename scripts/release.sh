@@ -45,7 +45,7 @@ tar -czf "dist/$ASSET" -C dist MusicForge
 git tag "$TAG"
 git push origin "$TAG"
 
-gh release create "$TAG" "dist/$ASSET" "dist/$ASSET.sha256" \
+gh release create "$TAG" "dist/$ASSET" "dist/$ASSET.sha256" install.sh \
   --title "Music Forge $VERSION" \
   --notes "Music Forge $VERSION. Installation et mise à jour : voir le README."
 

@@ -33,7 +33,7 @@ sudo pacman -S ffmpeg
 ### Installation rapide (Linux x86_64)
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/MattDev-974/Music-Forge/main/install.sh | bash
+curl -fsSL https://github.com/MattDev-974/Music-Forge/releases/latest/download/install.sh | bash
 ```
 
 Le script télécharge la dernière Release, vérifie son empreinte SHA256, installe
@@ -44,7 +44,7 @@ la commande `music-forge` dans `~/.local/bin` et conserve les données dans
 - **Désinstallation** : ajoutez `--uninstall` (les données sont conservées) :
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/MattDev-974/Music-Forge/main/install.sh | bash -s -- --uninstall
+curl -fsSL https://github.com/MattDev-974/Music-Forge/releases/latest/download/install.sh | bash -s -- --uninstall
 ```
 
 Ajoutez `--purge` pour supprimer aussi la configuration et les journaux.
