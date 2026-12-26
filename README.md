@@ -196,6 +196,20 @@ Le résultat est placé dans `dist/MusicForge/`. Le script utilise PyInstaller e
 nécessite que `ffmpeg` soit installé sur la machine de build pour les tests,
 mais ne l'embarque pas.
 
+Publier une nouvelle version :
+
+1. modifier `__version__` dans `src/music_forge/__init__.py` ;
+2. commiter le changement ;
+3. lancer :
+
+```bash
+./scripts/release.sh
+```
+
+Le script construit l'archive, crée le tag `vX.Y.Z`, la pousse et publie la
+Release GitHub avec le fichier `.sha256`. Les utilisateurs la reçoivent en
+relançant `install.sh`.
+
 ## Licence et composants tiers
 
 - Music Forge : GPL-3.0-or-later, voir [`LICENSE`](LICENSE).
