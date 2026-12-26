@@ -287,16 +287,86 @@ TAG_ALIASES = {
     "comment": ("comment", "COMM", "\xa9cmt", "Description", "Comment"),
 }
 
-# Champs supplémentaires recopiés lors d'une conversion.
-TAGS_SUPPLEMENTAIRES = (
+# Tags logiques conservés dans les fichiers produits.
+# Peut être remplacé par la section [tags] de config/settings.toml.
+TAGS_A_CONSERVER = (
+    "title",
+    "artist",
+    "album",
+    "albumartist",
+    "tracknumber",
+    "tracktotal",
+    "discnumber",
+    "disctotal",
     "date",
     "genre",
-    "copyright",
-    "isrc",
-    "label",
-    "barcode",
-    "comment",
+    "composer",
 )
+
+# Tags déjà écrits par set_common_tags / finalize_flac.
+TAGS_COMMUNS = {
+    "title",
+    "artist",
+    "album",
+    "albumartist",
+    "tracknumber",
+    "tracktotal",
+    "discnumber",
+    "disctotal",
+    "composer",
+}
+
+# Tags techniques toujours conservés.
+TAGS_POCHETTE = {"metadata_block_picture", "coverart", "coverartmime"}
+TAGS_PAROLES = {"lyrics", "unsyncedlyrics"}
+
+# Correspondance des tags logiques vers les clés de chaque format.
+VORBIS_TAG_ALIASES = {
+    "albumartist": {"album_artist", "album artist"},
+    "tracknumber": {"track"},
+    "discnumber": {"disc"},
+    "date": {"year"},
+    "label": {"organization"},
+    "lyrics": {"unsyncedlyrics"},
+}
+ID3_TAG_KEYS = {
+    "title": {"TIT2"},
+    "artist": {"TPE1"},
+    "album": {"TALB"},
+    "albumartist": {"TPE2"},
+    "tracknumber": {"TRCK"},
+    "tracktotal": {"TRCK", "TXXX:TRACKTOTAL"},
+    "discnumber": {"TPOS"},
+    "disctotal": {"TPOS", "TXXX:DISCTOTAL"},
+    "date": {"TDRC", "TYER", "TDAT"},
+    "genre": {"TCON"},
+    "composer": {"TCOM"},
+    "comment": {"COMM"},
+    "lyrics": {"USLT", "SYLT"},
+    "copyright": {"TCOP"},
+    "isrc": {"TSRC"},
+    "label": {"TPUB"},
+    "barcode": {"TXXX:BARCODE"},
+}
+MP4_TAG_KEYS = {
+    "title": {"\xa9nam"},
+    "artist": {"\xa9ART"},
+    "album": {"\xa9alb"},
+    "albumartist": {"aART"},
+    "tracknumber": {"trkn"},
+    "tracktotal": {"trkn"},
+    "discnumber": {"disk"},
+    "disctotal": {"disk"},
+    "date": {"\xa9day"},
+    "genre": {"\xa9gen"},
+    "composer": {"\xa9wrt"},
+    "comment": {"\xa9cmt"},
+    "lyrics": {"\xa9lyr"},
+    "copyright": {"cprt"},
+    "isrc": {"----:com.apple.iTunes:ISRC"},
+    "label": {"----:com.apple.iTunes:LABEL"},
+    "barcode": {"----:com.apple.iTunes:BARCODE"},
+}
 
 # Codecs considérés comme lossless (ffprobe).
 CODECS_LOSSLESS = {
@@ -830,12 +900,14 @@ def write_converted_tags(
     """Écrit les tags corrigés et la pochette dans le fichier converti."""
     set_common_tags(audio, meta)
 
-    for key in TAGS_SUPPLEMENTAIRES:
+    for key in TAGS_A_CONSERVER:
+        if key in TAGS_COMMUNS or key in TAGS_PAROLES:
+            continue
         value = tags.get(key)
         if value:
             audio[key] = [value]
 
-    if not SUPPRIMER_TAGS_PAROLES and tags.get("lyrics"):
+    if _keep_lyrics() and tags.get("lyrics"):
         audio["lyrics"] = [tags["lyrics"]]
 
     if cover is None:
@@ -912,6 +984,7 @@ def convert_audio(
             raise ConversionError(f"ffmpeg n'a produit aucun fichier {target_label}")
 
         write_converted_tags(audio, tags, meta, cover, source.name)
+        prune_vorbis_tags(audio)
         audio.save()
         os.replace(temporary, destination)
     finally:
@@ -935,6 +1008,7 @@ def copy_flac(
         audio = FLAC(temporary)
         set_common_tags(audio, meta)
         remove_lyrics_tags(audio)
+        prune_vorbis_tags(audio)
         audio.save()
         os.replace(temporary, destination)
     finally:
@@ -958,6 +1032,7 @@ def copy_opus(
         audio = OggOpus(temporary)
         set_common_tags(audio, meta)
         remove_lyrics_tags(audio)
+        prune_vorbis_tags(audio)
         audio.save()
         os.replace(temporary, destination)
     finally:
@@ -983,6 +1058,106 @@ def remove_lyrics_tags(audio) -> None:
     for key in list(audio.keys()):
         if key.lower() in targets:
             del audio[key]
+
+
+def _keep_lyrics() -> bool:
+    """Les paroles sont conservées sauf si explicitement supprimées."""
+    return not SUPPRIMER_TAGS_PAROLES or bool(set(TAGS_A_CONSERVER) & TAGS_PAROLES)
+
+
+def vorbis_keep_keys() -> set[str]:
+    """Clés Vorbis/FLAC autorisées."""
+    keys = {str(tag).lower() for tag in TAGS_A_CONSERVER}
+    for tag in TAGS_A_CONSERVER:
+        keys.update(VORBIS_TAG_ALIASES.get(str(tag).lower(), set()))
+    if _keep_lyrics():
+        keys.update(TAGS_PAROLES)
+    keys.update(TAGS_POCHETTE)
+    return keys
+
+
+def id3_keep_frames() -> set[str]:
+    """Frames ID3 autorisées."""
+    frames = {"APIC"}
+    for tag in TAGS_A_CONSERVER:
+        frames.update(ID3_TAG_KEYS.get(str(tag).lower(), set()))
+    if _keep_lyrics():
+        frames.update(ID3_TAG_KEYS["lyrics"])
+    return frames
+
+
+def mp4_keep_atoms() -> set[str]:
+    """Atomes MP4 autorisés."""
+    atoms = {"covr"}
+    for tag in TAGS_A_CONSERVER:
+        atoms.update(MP4_TAG_KEYS.get(str(tag).lower(), set()))
+    if _keep_lyrics():
+        atoms.update(MP4_TAG_KEYS["lyrics"])
+    return atoms
+
+
+def prune_vorbis_tags(audio) -> None:
+    """Supprime les tags Vorbis/FLAC absents de la liste à conserver."""
+    keep = vorbis_keep_keys()
+    for key in list(audio.keys()):
+        if str(key).lower() not in keep:
+            del audio[key]
+
+
+def prune_id3_tags(tags) -> None:
+    """Supprime les frames ID3 absentes de la liste à conserver."""
+    keep = id3_keep_frames()
+    for key in list(tags.keys()):
+        name = str(key)
+        if name in keep or name.split(":", 1)[0] in keep:
+            continue
+        del tags[key]
+
+
+def prune_mp4_tags(audio) -> None:
+    """Supprime les atomes MP4 absents de la liste à conserver."""
+    keep = mp4_keep_atoms()
+    for key in list(audio.keys()):
+        if key not in keep:
+            del audio[key]
+
+
+def prune_file_tags(path: Path) -> None:
+    """Nettoie les tags d'un fichier produit, selon son conteneur."""
+    ext = path.suffix.lower()
+    try:
+        if ext == ".flac":
+            from mutagen.flac import FLAC
+
+            audio = FLAC(path)
+            prune_vorbis_tags(audio)
+            audio.save()
+        elif ext == ".opus":
+            from mutagen.oggopus import OggOpus
+
+            audio = OggOpus(path)
+            prune_vorbis_tags(audio)
+            audio.save()
+        elif ext in {".ogg", ".oga"}:
+            from mutagen.oggvorbis import OggVorbis
+
+            audio = OggVorbis(path)
+            prune_vorbis_tags(audio)
+            audio.save()
+        elif ext == ".mp3":
+            from mutagen.id3 import ID3
+
+            tags = ID3(path)
+            prune_id3_tags(tags)
+            tags.save(path)
+        elif ext in {".m4a", ".m4b", ".mp4"}:
+            from mutagen.mp4 import MP4
+
+            audio = MP4(path)
+            prune_mp4_tags(audio)
+            audio.save()
+    except Exception as exc:
+        raise ConversionError(f"nettoyage des tags impossible pour {path.name} : {exc}") from exc
 
 
 # ---------------------------------------------------------------------------

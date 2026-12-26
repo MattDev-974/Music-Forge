@@ -165,8 +165,32 @@ bibliothèque.
 - WMA/MPC/DSD/MKA : refusés par défaut ;
 - conversion lossy → FLAC uniquement avec `--convert-lossy-to-flac`.
 
-Les tags principaux, pochettes, PDF et `.lrc` sont conservés et normalisés.
-Les albums multi-disques utilisent `CD1`, `CD2`, etc.
+Les pochettes, PDF et fichiers `.lrc` sont conservés. Les albums multi-disques
+utilisent `CD1`, `CD2`, etc.
+
+### Tags conservés
+
+Par défaut, seuls ces tags sont conservés dans les fichiers produits :
+
+```text
+title, artist, album, albumartist,
+tracknumber, tracktotal, discnumber, disctotal,
+date, genre, composer
+```
+
+Les autres tags (copyright, ISRC, label, barcode, commentaires techniques, etc.)
+sont supprimés. Les pochettes et les paroles sont conservées.
+
+La liste est modifiable dans `config/settings.toml` :
+
+```toml
+[tags]
+keep = ["title", "artist", "album", "albumartist", "tracknumber", "date", "genre", "composer"]
+```
+
+Utilisez les noms de tags Vorbis/FLAC (`title`, `artist`, `albumartist`,
+`tracknumber`, `discnumber`, `date`, `genre`, `composer`, `comment`,
+`copyright`, `isrc`, `label`, `barcode`, etc.).
 
 ## Dossiers de travail
 

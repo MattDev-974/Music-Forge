@@ -39,3 +39,50 @@ def test_show_config_uses_app_dir(
     output = capsys.readouterr().out
     assert str(tmp_path / "music") in output
     assert str(tmp_path / "archive") in output
+
+
+def _write_settings(tmp_path: Path, extra: str = "") -> None:
+    config_dir = tmp_path / "config"
+    config_dir.mkdir()
+    (config_dir / "settings.toml").write_text(
+        "\n".join(
+            [
+                "version = 1",
+                "",
+                "[paths]",
+                f'input_dir = "{tmp_path / "input"}"',
+                f'music_dir = "{tmp_path / "music"}"',
+                f'archive_dir = "{tmp_path / "archive"}"',
+                "",
+                extra,
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+
+def test_load_settings_default_keep_tags(tmp_path: Path) -> None:
+    _write_settings(tmp_path)
+    settings = cli.load_settings(tmp_path)
+    assert settings is not None
+    assert settings.keep_tags == cli.DEFAULT_KEEP_TAGS
+
+
+def test_load_settings_custom_keep_tags(tmp_path: Path) -> None:
+    _write_settings(tmp_path, '[tags]\nkeep = ["title", "comment"]')
+    settings = cli.load_settings(tmp_path)
+    assert settings is not None
+    assert settings.keep_tags == ("title", "comment")
+
+
+def test_save_settings_roundtrip_keep_tags(tmp_path: Path) -> None:
+    settings = cli.Settings(
+        tmp_path / "input",
+        tmp_path / "music",
+        tmp_path / "archive",
+        keep_tags=("title", "comment"),
+    )
+    cli.save_settings(tmp_path, settings)
+    loaded = cli.load_settings(tmp_path)
+    assert loaded is not None
+    assert loaded.keep_tags == ("title", "comment")

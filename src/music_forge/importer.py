@@ -1006,7 +1006,9 @@ def _set_vorbis_tags(audio, track: Track) -> None:
     audio["discnumber"] = [str(track.disc)]
     if track.disc_total:
         audio["disctotal"] = [str(track.disc_total)]
-    for key in ("date", "genre", "composer", "copyright", "isrc", "label", "barcode"):
+    for key in core.TAGS_A_CONSERVER:
+        if key in core.TAGS_COMMUNS or key in core.TAGS_PAROLES:
+            continue
         value = tag_value(track.tags, key)
         if value:
             audio[key] = [value]
@@ -1063,6 +1065,7 @@ def write_tags(destination: Path, track: Track) -> None:
                     audio[atom] = [value]
             audio.save()
         # .aac brut : pas de conteneur de tags exploitable
+        core.prune_file_tags(destination)
     except Exception as exc:
         raise ImportFailure(EXIT_GENERAL, f"Impossible d'écrire les tags de {destination.name} : {exc}") from exc
 

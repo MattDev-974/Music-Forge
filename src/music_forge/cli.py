@@ -21,6 +21,7 @@ except ModuleNotFoundError:  # Python 3.10
 
 from . import __version__ as APP_VERSION
 from . import importer as engine
+from .media import TAGS_A_CONSERVER as DEFAULT_KEEP_TAGS
 
 APP_NAME = "Music Forge"
 APP_SHORT = "MusicForge"
@@ -36,6 +37,7 @@ class Settings:
     input_dir: Path
     music_dir: Path
     archive_dir: Path
+    keep_tags: tuple[str, ...] = DEFAULT_KEEP_TAGS
 
 
 def get_version() -> str:
@@ -103,7 +105,18 @@ def load_settings(app_dir: Path) -> Settings | None:
         if not isinstance(value, str) or not value.strip():
             raise ConfigError(f"Le chemin « {key} » est absent ou vide.")
         values.append(Path(value).expanduser().resolve())
-    return Settings(*values)
+
+    tags = data.get("tags")
+    if tags is None:
+        keep_tags = DEFAULT_KEEP_TAGS
+    elif not isinstance(tags, dict):
+        raise ConfigError("La section [tags] est invalide.")
+    else:
+        keep = tags.get("keep", DEFAULT_KEEP_TAGS)
+        if not isinstance(keep, list) or not all(isinstance(item, str) and item.strip() for item in keep):
+            raise ConfigError("Le champ « keep » de [tags] doit être une liste de noms de tags.")
+        keep_tags = tuple(item.strip().lower() for item in keep)
+    return Settings(*values, keep_tags=keep_tags)
 
 
 def save_settings(app_dir: Path, settings: Settings) -> None:
@@ -115,12 +128,15 @@ def save_settings(app_dir: Path, settings: Settings) -> None:
             shutil.copy2(path, backup)
         except OSError as exc:
             raise ConfigError(f"Sauvegarde de la configuration impossible : {exc}") from exc
+    keep = "[" + ", ".join(toml_string(tag) for tag in settings.keep_tags) + "]"
     content = (
         f"version = {CONFIG_VERSION}\n\n"
         "[paths]\n"
         f"input_dir = {toml_string(settings.input_dir)}\n"
         f"music_dir = {toml_string(settings.music_dir)}\n"
-        f"archive_dir = {toml_string(settings.archive_dir)}\n"
+        f"archive_dir = {toml_string(settings.archive_dir)}\n\n"
+        "[tags]\n"
+        f"keep = {keep}\n"
     )
     temporary = path.with_name(path.name + ".tmp")
     try:
@@ -186,6 +202,7 @@ def print_configuration(settings: Settings, app_dir: Path) -> None:
     print(f"  Entrée ZIP       : {settings.input_dir}")
     print(f"  Sortie musicale : {settings.music_dir}")
     print(f"  Sortie archives  : {settings.archive_dir}")
+    print(f"  Tags conservés   : {', '.join(settings.keep_tags) or '(aucun)'}")
     print("\nDonnées internes :")
     print(f"  Temporaires      : {app_dir / 'temp'}")
     print(f"  Journaux         : {app_dir / 'logs'}")
@@ -341,7 +358,12 @@ def configure(app_dir: Path, current: Settings | None) -> Settings | None:
             if not all(values.values()):
                 print("Les trois dossiers doivent être définis.")
                 continue
-            settings = Settings(values["input"], values["music"], values["archive"])
+            settings = Settings(
+                values["input"],
+                values["music"],
+                values["archive"],
+                keep_tags=current.keep_tags if current else DEFAULT_KEEP_TAGS,
+            )
             errors = validate_settings(settings)
             if errors:
                 print("\nConfiguration invalide :")
@@ -379,6 +401,7 @@ def show_config(app_dir: Path) -> int:
     print(f"  Entrée ZIP       : {settings.input_dir}")
     print(f"  Sortie musicale : {settings.music_dir}")
     print(f"  Sortie archives  : {settings.archive_dir}")
+    print(f"  Tags conservés   : {', '.join(settings.keep_tags) or '(aucun)'}")
     return 0
 
 
@@ -728,6 +751,8 @@ def main(argv: list[str] | None = None) -> int:
         settings = first_run(app_dir)
         if settings is None:
             return 1
+
+    engine.core.TAGS_A_CONSERVER = settings.keep_tags
 
     try:
         ensure_external_dirs(settings)

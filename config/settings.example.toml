@@ -7,3 +7,20 @@ input_dir = "/chemin/vers/Input"
 music_dir = "/chemin/vers/Output"
 # Dossier des archives ZIP propres
 archive_dir = "/chemin/vers/Archive"
+
+[tags]
+# Tags conservés dans les fichiers produits. Les autres sont supprimés.
+# Pochettes et paroles (.lrc) sont toujours conservées.
+keep = [
+    "title",
+    "artist",
+    "album",
+    "albumartist",
+    "tracknumber",
+    "tracktotal",
+    "discnumber",
+    "disctotal",
+    "date",
+    "genre",
+    "composer",
+]
