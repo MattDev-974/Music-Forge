@@ -40,7 +40,7 @@ Le script télécharge la dernière Release, vérifie son empreinte SHA256, inst
 la commande `music-forge` dans `~/.local/bin` et conserve les données dans
 `~/.local/share/music-forge`.
 
-- **Mise à jour** : relancez exactement la même commande.
+- **Mise à jour** : lancez `music-forge-update` (ou relancez la même commande).
 - **Désinstallation** : ajoutez `--uninstall` (les données sont conservées) :
 
 ```bash

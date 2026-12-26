@@ -86,7 +86,7 @@ while [ "$#" -gt 0 ]; do
 done
 
 if [ "$UNINSTALL" = 1 ]; then
-  rm -f "$BIN_DIR/music-forge"
+  rm -f "$BIN_DIR/music-forge" "$BIN_DIR/music-forge-update"
   rm -rf "$ROOT"
   if [ "$PURGE" = 1 ]; then
     rm -rf "$DATA"
@@ -160,6 +160,13 @@ exec "$ROOT/current/MusicForge" "\$@"
 EOF
 chmod 755 "$BIN_DIR/music-forge"
 
+cat > "$BIN_DIR/music-forge-update" <<EOF
+#!/usr/bin/env sh
+set -e
+curl -fsSL "https://raw.githubusercontent.com/$REPO/main/install.sh" | env MUSIC_FORGE_REPO="$REPO" MUSIC_FORGE_HOME="$ROOT" MUSIC_FORGE_DATA="$DATA" XDG_BIN_HOME="$BIN_DIR" bash
+EOF
+chmod 755 "$BIN_DIR/music-forge-update"
+
 for old_dir in "$ROOT"/versions/*; do
   [ -e "$old_dir" ] || continue
   [ "$old_dir" = "$install_dir" ] && continue
@@ -171,8 +178,9 @@ if [ "$was_installed" = 1 ]; then
 else
   echo "Music Forge $tag installé."
 fi
-echo "Commande : $BIN_DIR/music-forge"
-echo "Données  : $DATA"
+echo "Commande  : $BIN_DIR/music-forge"
+echo "Mise à jour : $BIN_DIR/music-forge-update"
+echo "Données   : $DATA"
 
 case ":$PATH:" in
   *":$BIN_DIR:"*) ;;
