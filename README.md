@@ -186,7 +186,8 @@ Raccourcis : `a` archive l’album sélectionné, `A` toutes les archives,
 
 Le mode local reste le comportement par défaut. Pour envoyer la bibliothèque
 vers un serveur Navidrome, utilisez le conteneur `music-sync` fourni dans
-[`docker/music-sync/`](docker/music-sync/README.md).
+[`docker/music-sync/`](docker/music-sync/README.md). Prérequis locaux :
+`rsync`, `ssh` et une clé SSH dédiée.
 
 Configuration minimale dans `config/settings.toml` :
 
