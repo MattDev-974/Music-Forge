@@ -1,0 +1,33 @@
+# À fusionner dans le docker-compose.yml qui contient déjà Navidrome.
+# Le service utilise le même réseau Docker : http://navidrome:4533 doit répondre.
+services:
+  music-sync:
+    build:
+      context: ./music-sync
+      args:
+        SYNC_UID: "${SYNC_UID:-1000}"
+        SYNC_GID: "${SYNC_GID:-1000}"
+    container_name: music-sync
+    restart: unless-stopped
+    ports:
+      - "2222:22"
+    volumes:
+      # Même dossier hôte que le volume /music de Navidrome.
+      - "${MUSIC_PATH:-/srv/navidrome/music}:/music"
+      - "./music-sync/host_keys:/host_keys"
+      - "./music-sync/authorized_keys:/config/authorized_keys:ro"
+    environment:
+      NAVIDROME_URL: "${NAVIDROME_URL:-http://navidrome:4533}"
+      NAVIDROME_USER: "${NAVIDROME_USER:-admin}"
+      NAVIDROME_PASSWORD_FILE: "/run/secrets/navidrome_password"
+    secrets:
+      - navidrome_password
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 22"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+secrets:
+  navidrome_password:
+    file: ./music-sync/navidrome_password.txt

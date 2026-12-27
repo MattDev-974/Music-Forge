@@ -182,6 +182,48 @@ Raccourcis : `a` archive l’album sélectionné, `A` toutes les archives,
 `v` vérifie l’album sélectionné, `V` toute la bibliothèque, `r` scanne,
 `i` importe.
 
+### Synchronisation distante (optionnelle)
+
+Le mode local reste le comportement par défaut. Pour envoyer la bibliothèque
+vers un serveur Navidrome, utilisez le conteneur `music-sync` fourni dans
+[`docker/music-sync/`](docker/music-sync/README.md).
+
+Configuration minimale dans `config/settings.toml` :
+
+```toml
+[remote]
+enabled = true
+host = "monserveur"
+user = "sync"
+port = 2222
+path = "/music"
+ssh_key = "~/.ssh/music-forge-sync"
+delete = false
+scan_mode = "container"
+```
+
+Commandes :
+
+```bash
+music-forge --remote-scan          # inventaire de la bibliothèque distante
+music-forge --sync --dry-run       # simulation
+music-forge --sync                 # albums absents/obsolètes
+music-forge --sync-album PATH      # album précis
+music-forge --sync --bwlimit 10M   # limite de bande passante
+music-forge --sync --sync-delete --yes  # miroir, confirmation explicite
+music-forge --remote-delete "Artiste/Album"  # suppression distante, double confirmation
+```
+
+Dans la TUI :
+- `y` scanne la bibliothèque distante ;
+- `u` envoie l’album local sélectionné ;
+- `U` envoie tous les albums absents/obsolètes ;
+- `d` supprime l’album distant sélectionné (double confirmation) ;
+- `A`/`V` archivent/vérifient toute la bibliothèque.
+
+L’upload n’est jamais automatique après un import : il reste une action
+explicite.
+
 ### Diagnostic
 
 ```bash

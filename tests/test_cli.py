@@ -109,3 +109,52 @@ def test_group_audio_inputs_by_album(monkeypatch: pytest.MonkeyPatch) -> None:
     assert groups[0] == [paths[0], paths[1]]
     assert groups[1] == [paths[2]]
     assert groups[2] == [paths[3]]
+
+
+def test_load_settings_remote(tmp_path: Path) -> None:
+    _write_settings(
+        tmp_path,
+        '\n'.join(
+            [
+                "[remote]",
+                "enabled = true",
+                'host = "monserveur"',
+                'user = "sync"',
+                "port = 2222",
+                'path = "/music"',
+                'ssh_key = "~/.ssh/music-forge-sync"',
+                "delete = false",
+                'scan_mode = "container"',
+            ]
+        ),
+    )
+    settings = cli.load_settings(tmp_path)
+    assert settings is not None
+    assert settings.remote is not None
+    assert settings.remote.host == "monserveur"
+    assert settings.remote.user == "sync"
+    assert settings.remote.port == 2222
+    assert settings.remote.path == "/music"
+    assert settings.remote.scan_mode == "container"
+
+
+def test_save_settings_roundtrip_remote(tmp_path: Path) -> None:
+    remote = cli.RemoteSettings(
+        host="monserveur",
+        user="sync",
+        path="/music",
+        port=2222,
+        ssh_key="~/.ssh/music-forge-sync",
+        delete=True,
+        scan_mode="container",
+    )
+    settings = cli.Settings(
+        tmp_path / "input",
+        tmp_path / "music",
+        tmp_path / "archive",
+        remote=remote,
+    )
+    cli.save_settings(tmp_path, settings)
+    loaded = cli.load_settings(tmp_path)
+    assert loaded is not None
+    assert loaded.remote == remote

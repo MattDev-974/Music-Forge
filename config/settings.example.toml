@@ -24,3 +24,14 @@ keep = [
     "genre",
     "composer",
 ]
+
+[remote]
+# Synchronisation optionnelle vers un conteneur music-sync.
+enabled = false
+host = "monserveur"
+user = "sync"
+port = 2222
+path = "/music"
+ssh_key = "~/.ssh/music-forge-sync"
+delete = false
+scan_mode = "container"   # container | none

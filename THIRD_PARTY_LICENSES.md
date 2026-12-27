@@ -42,6 +42,20 @@ specific build (including source availability and license texts). Builds with
 | pytest | Test runner | MIT | https://pytest.org/ |
 | Ruff | Linter/formatter | MIT | https://docs.astral.sh/ruff/ |
 
+## Container `music-sync` (optionnel)
+
+Le conteneur fourni dans `docker/music-sync/` n'est pas embarqué dans
+l'application. Il est construit à partir des composants Alpine suivants :
+
+| Component | Role | License |
+| --- | --- | --- |
+| Alpine Linux | Base image | Licences libres selon paquets |
+| OpenSSH | Serveur SSH | BSD |
+| rsync | Transfert incrémental | GPL-3.0-or-later |
+| curl | Appels API Navidrome | curl license |
+| jq | Lecture des réponses JSON | MIT |
+| netcat-openbsd | Healthcheck | BSD |
+
 ## Notes
 
 - `mutagen` is imported directly by the application. As a GPL-2.0-or-later

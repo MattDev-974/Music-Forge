@@ -102,3 +102,70 @@ def test_mark_input_upserts_unindexed_input(tmp_path: Path) -> None:
 
     statuses = {row.path.name: row.status for row in db.list_inputs(database)}
     assert statuses["nouveau.zip"] == "processed"
+
+
+def test_remote_scan_statuses_and_meta(tmp_path: Path) -> None:
+    music, archive, inputs = _make_library(tmp_path)
+    album_a = music / "Artiste" / "Album"
+    album_b = music / "Autre" / "Album B"
+    album_b.mkdir(parents=True)
+    (album_b / "01 - B.flac").write_bytes(b"")
+    database = tmp_path / "library.db"
+    db.scan(music, archive, inputs, database)
+
+    counts = db.update_remote_scan(database, ["Artiste/Album", "Orphelin/Album"])
+    assert counts == {"present": 1, "absent": 1, "obsolete": 0}
+    albums = {row.album: row for row in db.list_albums(database)}
+    assert albums["Album"].remote_status == "present"
+    assert albums["Album B"].remote_status == "absent"
+    assert [row["path"] for row in db.list_remote_albums(database)] == [
+        "Artiste/Album",
+        "Orphelin/Album",
+    ]
+    assert db.get_meta(database, "remote_checked_at") is not None
+
+    db.mark_remote_synced(database, album_a)
+    db.update_remote_scan(database, ["Artiste/Album"])
+    albums = {row.album: row for row in db.list_albums(database)}
+    assert albums["Album"].remote_status == "present"
+    assert albums["Album B"].remote_status == "absent"
+
+    # Un fichier local plus récent que la synchro rend l'album obsolète.
+    import os
+    import time
+
+    target = album_a / "01 - Premier.flac"
+    now = time.time() + 10
+    os.utime(target, (now, now))
+    db.scan(music, archive, inputs, database)
+    db.update_remote_scan(database, ["Artiste/Album"])
+    albums = {row.album: row for row in db.list_albums(database)}
+    assert albums["Album"].remote_status == "obsolete"
+
+
+def test_transfer_history(tmp_path: Path) -> None:
+    music, archive, inputs = _make_library(tmp_path)
+    database = tmp_path / "library.db"
+    db.scan(music, archive, inputs, database)
+    album = music / "Artiste" / "Album"
+
+    db.record_transfer(database, album, "2026-01-01T10:00:00", "success")
+    db.record_transfer(database, album, "2026-01-01T11:00:00", "failed", "rsync")
+
+    rows = db.list_transfers(database)
+    assert len(rows) == 2
+    assert rows[0]["status"] == "failed"
+    assert rows[0]["error"] == "rsync"
+    assert rows[1]["status"] == "success"
+
+
+def test_remove_remote_album(tmp_path: Path) -> None:
+    music, archive, inputs = _make_library(tmp_path)
+    database = tmp_path / "library.db"
+    db.scan(music, archive, inputs, database)
+    db.update_remote_scan(database, ["Artiste/Album"])
+
+    db.remove_remote_album(database, "Artiste/Album")
+
+    assert db.list_remote_albums(database) == []
+    assert db.list_albums(database)[0].remote_status == "absent"

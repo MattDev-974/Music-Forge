@@ -1,0 +1,24 @@
+Port 22
+AddressFamily any
+ListenAddress 0.0.0.0
+
+HostKey /host_keys/ssh_host_ed25519_key
+HostKey /host_keys/ssh_host_rsa_key
+
+PermitRootLogin no
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PubkeyAuthentication yes
+UsePAM no
+
+AllowUsers sync
+AuthorizedKeysFile .ssh/authorized_keys
+ForceCommand /usr/local/bin/music-sync-shell
+
+AllowTcpForwarding no
+X11Forwarding no
+PermitTunnel no
+Subsystem sftp /bin/false
+StrictModes yes
+LogLevel INFO
+PidFile /run/sshd.pid

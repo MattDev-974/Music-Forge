@@ -42,3 +42,8 @@ Thumbs.db
 *.swp
 .idea/
 .vscode/
+
+# Conteneur music-sync : secrets et clés locales
+/docker/music-sync/authorized_keys
+/docker/music-sync/navidrome_password.txt
+/docker/music-sync/host_keys/

@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.4.0
+
+- Conteneur Docker `music-sync` (Alpine + OpenSSH + rsync) avec volume musique
+  partagé et scan Navidrome via l'API Subsonic.
+- Configuration `[remote]` optionnelle ; le mode local reste le défaut.
+- `--remote-scan`, `--sync`, `--sync-album`, `--sync-delete`, `--bwlimit`.
+- Onglets TUI « Bibliothèque distante » et « Transferts ».
+- `u` envoie l'album local sélectionné, `U` les albums absents/obsolètes.
+- Suppression distante par album avec double confirmation (`d` / `--remote-delete`).
+- Statuts distants SQLite : inconnu, absent, à jour, obsolète.
+- Historique SQLite des transferts.
+- Diagnostic distant dans `--doctor`.
+
 ## 1.3.0
 
 - Ajout de `music-forge --doctor` (configuration, FFmpeg, disque, index, TUI).

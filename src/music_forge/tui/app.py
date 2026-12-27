@@ -16,6 +16,7 @@ from textual.widgets import Button, DataTable, Footer, Header, RichLog, Static, 
 
 from .. import cli
 from ..library import db as library_db
+from ..remote import run_remote_scan
 
 
 class ConfirmScreen(ModalScreen[bool]):
@@ -52,7 +53,7 @@ class MusicForgeApp(App[None]):
     CSS = """
     Screen { layout: vertical; }
     #dashboard { padding: 1 2; height: 1fr; }
-    #albums-table, #inputs-table { height: 1fr; }
+    #albums-table, #remote-table, #transfers-table, #inputs-table { height: 1fr; }
     #log-view { height: 1fr; }
     #confirm-box {
         width: 60; height: auto; padding: 1 2;
@@ -65,6 +66,10 @@ class MusicForgeApp(App[None]):
     BINDINGS = [
         ("r", "refresh", "Scanner"),
         ("i", "import", "Importer"),
+        ("u", "sync", "Envoyer l'album"),
+        ("U", "sync_all", "Envoyer les manquants"),
+        ("y", "remote_refresh", "Scanner le distant"),
+        ("d", "delete_remote", "Supprimer du distant"),
         ("a", "archive", "Archiver l'album"),
         ("A", "archive_all", "Archiver tout"),
         ("v", "verify", "Vérifier l'album"),
@@ -82,6 +87,7 @@ class MusicForgeApp(App[None]):
         self._started = False
         self._log_history: list[str] = []
         self._albums: list = []
+        self._remote_albums: list = []
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=True)
@@ -90,6 +96,10 @@ class MusicForgeApp(App[None]):
                 yield Static(id="dashboard-text")
             with TabPane("Bibliothèque", id="library"):
                 yield DataTable(id="albums-table", cursor_type="row", zebra_stripes=True)
+            with TabPane("Bibliothèque distante", id="remote"):
+                yield DataTable(id="remote-table", cursor_type="row", zebra_stripes=True)
+            with TabPane("Transferts", id="transfers"):
+                yield DataTable(id="transfers-table", cursor_type="row", zebra_stripes=True)
             with TabPane("Entrées", id="inputs"):
                 yield DataTable(id="inputs-table", cursor_type="row", zebra_stripes=True)
             with TabPane("Journal", id="log"):
@@ -99,6 +109,12 @@ class MusicForgeApp(App[None]):
     def on_mount(self) -> None:
         self.query_one("#albums-table", DataTable).add_columns(
             "Artiste", "Album", "Pistes", "Taille", "Archive"
+        )
+        self.query_one("#remote-table", DataTable).add_columns(
+            "Artiste", "Album", "Chemin", "Vérifié"
+        )
+        self.query_one("#transfers-table", DataTable).add_columns(
+            "Date", "Album", "Statut", "Détail"
         )
         self.query_one("#inputs-table", DataTable).add_columns(
             "Chemin", "Type", "Taille", "Statut"
@@ -144,6 +160,34 @@ class MusicForgeApp(App[None]):
                 labels.get(album.archive_status, album.archive_status),
                 key=str(album.id),
             )
+        remote_table = self.query_one("#remote-table", DataTable)
+        remote_table.clear()
+        try:
+            remote_albums = library_db.list_remote_albums(self.database)
+        except Exception:
+            remote_albums = []
+        self._remote_albums = remote_albums
+        for item in remote_albums:
+            remote_table.add_row(
+                item["album_artist"],
+                item["album"],
+                item["path"],
+                item["checked_at"],
+                key=item["path"],
+            )
+        transfers_table = self.query_one("#transfers-table", DataTable)
+        transfers_table.clear()
+        try:
+            transfers = library_db.list_transfers(self.database)
+        except Exception:
+            transfers = []
+        for item in transfers:
+            transfers_table.add_row(
+                str(item.get("finished_at") or item.get("started_at") or ""),
+                str(item.get("album_path") or ""),
+                str(item.get("status") or ""),
+                str(item.get("error") or ""),
+            )
         inputs_table = self.query_one("#inputs-table", DataTable)
         inputs_table.clear()
         for item in inputs:
@@ -176,6 +220,7 @@ class MusicForgeApp(App[None]):
                 )
             )
             return
+        last_sync = library_db.get_meta(self.database, "remote_synced_at") or "jamais"
         dashboard.update(
             "\n".join(
                 [
@@ -189,9 +234,15 @@ class MusicForgeApp(App[None]):
                     f"  Entrées affichées  : {inputs}",
                     f"  Entrées nouvelles  : {data.get('inputs_new', 0)}",
                     "",
+                    f"  Distant à jour     : {data.get('remote_present', 0)}",
+                    f"  Distant absents    : {data.get('remote_absent', 0)}",
+                    f"  Distant obsolètes  : {data.get('remote_obsolete', 0)}",
+                    f"  Dernière synchro   : {last_sync}",
+                    "",
                     f"  Base : {self.database}",
                     "",
-                    "  r: scanner   i: importer   a: archiver   v: vérifier",
+                    "  r: scanner  i: importer  y: scan distant  u/U: envoyer",
+                    "  a/A: archiver  v/V: vérifier  q: quitter",
                 ]
             )
         )
@@ -235,6 +286,94 @@ class MusicForgeApp(App[None]):
     def action_import(self) -> None:
         self._start_action("import", ["--keep-input"], "Import des entrées...")
 
+    def _requires_remote(self) -> bool:
+        if self.settings is None or self.settings.remote is None:
+            self.notify("Aucune configuration [remote] active.", severity="error")
+            return False
+        return True
+
+    def action_sync(self) -> None:
+        if not self._requires_remote():
+            return
+        album = self.selected_album()
+        if album is None:
+            self.notify("Sélectionnez un album dans l'onglet Bibliothèque.", severity="warning")
+            return
+        delete = bool(self.settings.remote and self.settings.remote.delete)
+        self._start_action(
+            "sync",
+            ["--sync-album", str(album.path), "--yes"],
+            f"Envoyer « {album.artist} — {album.album} »",
+            confirm=delete,
+        )
+
+    def action_sync_all(self) -> None:
+        if not self._requires_remote():
+            return
+        delete = bool(self.settings.remote and self.settings.remote.delete)
+        self._start_action(
+            "sync",
+            ["--sync", "--yes"],
+            "Envoyer les albums manquants/obsolètes",
+            confirm=delete,
+        )
+
+    @work(thread=True, exclusive=True, group="remote")
+    def scan_remote(self) -> None:
+        if self.settings is None or self.settings.remote is None:
+            self.call_from_thread(self.log_line, "Aucune configuration [remote].")
+            return
+        self.call_from_thread(self.log_line, "Scan de la bibliothèque distante...")
+        paths = run_remote_scan(self.settings.remote)
+        if paths is None:
+            self.call_from_thread(self.log_line, "[ERREUR] Scan distant échoué.")
+            return
+        try:
+            counts = library_db.update_remote_scan(self.database, paths)
+        except Exception as exc:
+            self.call_from_thread(self.log_line, f"[ERREUR] Index distant : {exc}")
+            return
+        self.call_from_thread(
+            self.log_line,
+            (
+                f"Scan distant terminé : {len(paths)} album(s), "
+                f"à jour={counts.get('present', 0)}, "
+                f"absents={counts.get('absent', 0)}, "
+                f"obsolètes={counts.get('obsolete', 0)}."
+            ),
+        )
+        self.call_from_thread(self.load_index)
+
+    def action_remote_refresh(self) -> None:
+        self.scan_remote()
+
+    def selected_remote_album(self):
+        try:
+            if self.query_one(TabbedContent).active != "remote":
+                return None
+            table = self.query_one("#remote-table", DataTable)
+            row = table.cursor_row
+            if 0 <= row < len(self._remote_albums):
+                return self._remote_albums[row]
+        except Exception:
+            pass
+        return None
+
+    def action_delete_remote(self) -> None:
+        if not self._requires_remote():
+            return
+        album = self.selected_remote_album()
+        if album is None:
+            self.notify("Sélectionnez un album dans l'onglet Bibliothèque distante.", severity="warning")
+            return
+        self._start_action(
+            "delete",
+            ["--remote-delete", album["path"], "--yes"],
+            f"Supprimer définitivement « {album['album_artist']} — {album['album']} »",
+            confirm=True,
+            confirm_count=2,
+        )
+
     def selected_album(self):
         try:
             if self.query_one(TabbedContent).active != "library":
@@ -276,7 +415,14 @@ class MusicForgeApp(App[None]):
     def action_verify_all(self) -> None:
         self._start_action("verify", ["--verify-archives"], "Vérifier toutes les archives")
 
-    def _start_action(self, name: str, args: list[str], label: str, confirm: bool = False) -> None:
+    def _start_action(
+        self,
+        name: str,
+        args: list[str],
+        label: str,
+        confirm: bool = False,
+        confirm_count: int = 1,
+    ) -> None:
         if self.settings is None:
             self.notify("Aucune configuration. Lancez music-forge --configure.", severity="error")
             return
@@ -285,21 +431,28 @@ class MusicForgeApp(App[None]):
             return
         self._busy = True
         self.run_worker(
-            self._execute_action(name, args, label, confirm),
+            self._execute_action(name, args, label, confirm, confirm_count),
             name=name,
             exclusive=True,
             group="actions",
         )
 
-    async def _execute_action(self, name: str, args: list[str], label: str, confirm: bool) -> None:
+    async def _execute_action(
+        self,
+        name: str,
+        args: list[str],
+        label: str,
+        confirm: bool,
+        confirm_count: int = 1,
+    ) -> None:
         try:
             if confirm:
-                accepted = await self.push_screen_wait(
-                    ConfirmScreen(f"{label}\n\nConfirmer ?")
-                )
-                if not accepted:
-                    self.log_line("Action annulée.")
-                    return
+                for index in range(1, max(1, confirm_count) + 1):
+                    suffix = f"\n\nConfirmation {index}/{confirm_count} ?" if confirm_count > 1 else "\n\nConfirmer ?"
+                    accepted = await self.push_screen_wait(ConfirmScreen(f"{label}{suffix}"))
+                    if not accepted:
+                        self.log_line("Action annulée.")
+                        return
             self.log_line(label)
             command = self._cli_command(args)
             self.log_line(f"$ {' '.join(command)}")

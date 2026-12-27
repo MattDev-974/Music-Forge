@@ -1,0 +1,40 @@
+#!/bin/sh
+set -eu
+
+cmd="${SSH_ORIGINAL_COMMAND:-}"
+if [ -z "$cmd" ]; then
+  echo "Shell interactif désactivé." >&2
+  exit 1
+fi
+
+# Refus des métacaractères shell et des redirections.
+if printf '%s' "$cmd" | grep -q '[;&|`<>$]'; then
+  echo "Commande refusée." >&2
+  exit 1
+fi
+
+case "$cmd" in
+  "rsync --server"*)
+    exec /bin/sh -c "$cmd"
+    ;;
+  "find /music"*)
+    case "$cmd" in
+      *-delete*|*-exec*|*-execdir*|*-ok*|*-okdir*|*-fprint*|*-fls*)
+        echo "Commande find refusée." >&2
+        exit 1
+        ;;
+    esac
+    exec /bin/sh -c "$cmd"
+    ;;
+  "scan")
+    exec /usr/local/bin/scan.sh
+    ;;
+  "delete-album "*)
+    encoded="${cmd#delete-album }"
+    exec /usr/local/bin/delete-album.sh "$encoded"
+    ;;
+  *)
+    echo "Commande non autorisée." >&2
+    exit 1
+    ;;
+esac

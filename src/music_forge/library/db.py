@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import hashlib
 import os
 import sqlite3
@@ -13,7 +14,7 @@ from typing import Callable, Iterable
 
 from .. import importer
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 DB_FILENAME = "library.db"
 
 ProgressCallback = Callable[[str], None]
@@ -40,6 +41,10 @@ class AlbumRow:
     track_count: int
     total_size: int
     cover_path: Path | None
+    mtime: float
+    remote_status: str
+    remote_synced_at: str | None
+    remote_checked_at: str | None
 
 
 @dataclass
@@ -83,7 +88,11 @@ def init_schema(conn: sqlite3.Connection) -> None:
             track_count INTEGER NOT NULL,
             total_size INTEGER NOT NULL,
             cover_path TEXT,
-            last_seen INTEGER NOT NULL
+            last_seen INTEGER NOT NULL,
+            mtime REAL NOT NULL DEFAULT 0,
+            remote_status TEXT NOT NULL DEFAULT 'unknown',
+            remote_synced_at TEXT,
+            remote_checked_at TEXT
         );
         CREATE INDEX IF NOT EXISTS idx_albums_artist_album
             ON albums(album_artist, album);
@@ -120,13 +129,43 @@ def init_schema(conn: sqlite3.Connection) -> None:
             error TEXT,
             last_seen INTEGER NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS remote_albums (
+            id INTEGER PRIMARY KEY,
+            path TEXT NOT NULL UNIQUE,
+            album_artist TEXT NOT NULL,
+            album TEXT NOT NULL,
+            checked_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS transfers (
+            id INTEGER PRIMARY KEY,
+            album_path TEXT NOT NULL,
+            started_at TEXT NOT NULL,
+            finished_at TEXT,
+            status TEXT NOT NULL,
+            error TEXT
+        );
         """
     )
+    _migrate(conn)
     conn.execute(
         "INSERT INTO meta(key, value) VALUES('schema_version', ?) "
         "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
         (str(SCHEMA_VERSION),),
     )
+    conn.commit()
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    columns = {row["name"] for row in conn.execute("PRAGMA table_info(albums)")}
+    additions = {
+        "mtime": "REAL NOT NULL DEFAULT 0",
+        "remote_status": "TEXT NOT NULL DEFAULT 'unknown'",
+        "remote_synced_at": "TEXT",
+        "remote_checked_at": "TEXT",
+    }
+    for name, ddl in additions.items():
+        if name not in columns:
+            conn.execute(f"ALTER TABLE albums ADD COLUMN {name} {ddl}")
     conn.commit()
 
 
@@ -220,6 +259,7 @@ def _scan_albums(
             progress(f"Album {artist_name} / {album_dir.name}")
         tracks = [_track_data(path, artist_name) for path in audio]
         total_size = sum(int(item["size"]) for item in tracks)
+        album_mtime = max((float(item["mtime"]) for item in tracks), default=0.0)
         archive_path = archive_dir / importer.archive_filename(artist_name, album_dir.name)
         status = _archive_status(archive_path, album_dir, deep)
         if status == "present":
@@ -232,8 +272,8 @@ def _scan_albums(
         conn.execute(
             """
             INSERT INTO albums(album_artist, album, path, archive_path, archive_status,
-                               track_count, total_size, cover_path, last_seen)
-            VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
+                               track_count, total_size, cover_path, last_seen, mtime)
+            VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(path) DO UPDATE SET
                 album_artist=excluded.album_artist,
                 album=excluded.album,
@@ -242,7 +282,8 @@ def _scan_albums(
                 track_count=excluded.track_count,
                 total_size=excluded.total_size,
                 cover_path=excluded.cover_path,
-                last_seen=excluded.last_seen
+                last_seen=excluded.last_seen,
+                mtime=excluded.mtime
             """,
             (
                 artist_name,
@@ -254,6 +295,7 @@ def _scan_albums(
                 total_size,
                 str(cover) if cover else None,
                 scan_id,
+                album_mtime,
             ),
         )
         album_id = conn.execute("SELECT id FROM albums WHERE path=?", (str(album_dir),)).fetchone()[0]
@@ -420,7 +462,7 @@ def summary(path: Path) -> dict[str, int]:
     conn = connect(path)
     try:
         result: dict[str, int] = {}
-        for table in ("albums", "tracks", "archives", "inputs"):
+        for table in ("albums", "tracks", "archives", "inputs", "remote_albums", "transfers"):
             result[table] = int(conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
         for status in ("present", "missing", "stale"):
             result[f"archives_{status}"] = int(
@@ -429,6 +471,10 @@ def summary(path: Path) -> dict[str, int]:
         for status in ("new", "processed", "error", "ignored"):
             result[f"inputs_{status}"] = int(
                 conn.execute("SELECT COUNT(*) FROM inputs WHERE status=?", (status,)).fetchone()[0]
+            )
+        for status in ("unknown", "absent", "present", "obsolete"):
+            result[f"remote_{status}"] = int(
+                conn.execute("SELECT COUNT(*) FROM albums WHERE remote_status=?", (status,)).fetchone()[0]
             )
         return result
     finally:
@@ -440,7 +486,8 @@ def list_albums(path: Path, missing_only: bool = False) -> list[AlbumRow]:
     try:
         query = """
             SELECT id, album_artist, album, path, archive_path, archive_status,
-                   track_count, total_size, cover_path
+                   track_count, total_size, cover_path, mtime,
+                   remote_status, remote_synced_at, remote_checked_at
             FROM albums
         """
         params: tuple[object, ...] = ()
@@ -459,9 +506,158 @@ def list_albums(path: Path, missing_only: bool = False) -> list[AlbumRow]:
                 track_count=row["track_count"],
                 total_size=row["total_size"],
                 cover_path=Path(row["cover_path"]) if row["cover_path"] else None,
+                mtime=row["mtime"],
+                remote_status=row["remote_status"],
+                remote_synced_at=row["remote_synced_at"],
+                remote_checked_at=row["remote_checked_at"],
             )
             for row in rows
         ]
+    finally:
+        conn.close()
+
+
+def set_meta(path: Path, key: str, value: str) -> None:
+    conn = connect(path)
+    try:
+        with conn:
+            conn.execute(
+                "INSERT INTO meta(key, value) VALUES(?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (key, value),
+            )
+    finally:
+        conn.close()
+
+
+def get_meta(path: Path, key: str) -> str | None:
+    conn = connect(path)
+    try:
+        row = conn.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+        return row["value"] if row else None
+    finally:
+        conn.close()
+
+
+def update_remote_scan(path: Path, remote_paths: list[str]) -> dict[str, int]:
+    """Remplace la liste distante et recalcule les statuts locaux."""
+    now = dt.datetime.now().astimezone().isoformat(timespec="seconds")
+    conn = connect(path)
+    counts = {"present": 0, "absent": 0, "obsolete": 0}
+    try:
+        with conn:
+            conn.execute("DELETE FROM remote_albums")
+            for remote_path in remote_paths:
+                parts = remote_path.split("/", 1)
+                if len(parts) != 2:
+                    continue
+                artist, album = parts
+                conn.execute(
+                    "INSERT OR IGNORE INTO remote_albums(path, album_artist, album, checked_at) "
+                    "VALUES(?, ?, ?, ?)",
+                    (remote_path, artist, album, now),
+                )
+            remote_keys = {item.casefold() for item in remote_paths}
+            rows = conn.execute(
+                "SELECT id, album_artist, album, mtime, remote_synced_at FROM albums"
+            ).fetchall()
+            for row in rows:
+                key = f"{row['album_artist']}/{row['album']}".casefold()
+                if key not in remote_keys:
+                    status = "absent"
+                elif row["remote_synced_at"]:
+                    try:
+                        synced = dt.datetime.fromisoformat(row["remote_synced_at"]).timestamp()
+                    except ValueError:
+                        synced = 0.0
+                    status = "obsolete" if float(row["mtime"]) > synced + 1 else "present"
+                else:
+                    status = "present"
+                counts[status] = counts.get(status, 0) + 1
+                conn.execute(
+                    "UPDATE albums SET remote_status=?, remote_checked_at=? WHERE id=?",
+                    (status, now, row["id"]),
+                )
+            conn.execute(
+                "INSERT INTO meta(key, value) VALUES('remote_checked_at', ?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (now,),
+            )
+        return counts
+    finally:
+        conn.close()
+
+
+def list_remote_albums(path: Path) -> list[dict[str, str]]:
+    conn = connect(path)
+    try:
+        rows = conn.execute(
+            "SELECT path, album_artist, album, checked_at FROM remote_albums "
+            "ORDER BY album_artist COLLATE NOCASE, album COLLATE NOCASE"
+        ).fetchall()
+        return [dict(row) for row in rows]
+    finally:
+        conn.close()
+
+
+def mark_remote_synced(path: Path, album_path: Path) -> None:
+    now = dt.datetime.now().astimezone().isoformat(timespec="seconds")
+    conn = connect(path)
+    try:
+        with conn:
+            conn.execute(
+                "UPDATE albums SET remote_status='present', remote_synced_at=?, "
+                "remote_checked_at=? WHERE path=?",
+                (now, now, str(album_path)),
+            )
+    finally:
+        conn.close()
+
+
+def remove_remote_album(path: Path, remote_path: str) -> None:
+    now = dt.datetime.now().astimezone().isoformat(timespec="seconds")
+    conn = connect(path)
+    try:
+        with conn:
+            conn.execute("DELETE FROM remote_albums WHERE path=?", (remote_path,))
+            conn.execute(
+                "UPDATE albums SET remote_status='absent', remote_checked_at=? "
+                "WHERE lower(album_artist) || '/' || lower(album) = lower(?)",
+                (now, remote_path),
+            )
+    finally:
+        conn.close()
+
+
+def record_transfer(
+    path: Path,
+    album_path: Path,
+    started_at: str,
+    status: str,
+    error: str | None = None,
+) -> None:
+    finished_at = dt.datetime.now().astimezone().isoformat(timespec="seconds")
+    conn = connect(path)
+    try:
+        with conn:
+            conn.execute(
+                "INSERT INTO transfers(album_path, started_at, finished_at, status, error) "
+                "VALUES(?, ?, ?, ?, ?)",
+                (str(album_path), started_at, finished_at, status, error),
+            )
+    finally:
+        conn.close()
+
+
+def list_transfers(path: Path, limit: int = 100) -> list[dict[str, object]]:
+    conn = connect(path)
+    try:
+        rows = conn.execute(
+            "SELECT album_path, started_at, finished_at, status, error "
+            "FROM transfers ORDER BY id DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+        return [dict(row) for row in rows]
     finally:
         conn.close()
 

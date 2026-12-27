@@ -26,6 +26,7 @@ from . import __version__ as APP_VERSION
 from . import importer as engine
 from .library import db as library_db
 from .media import TAGS_A_CONSERVER as DEFAULT_KEEP_TAGS
+from .remote import SCAN_MODES, RemoteSettings, delete_album, run_remote_scan, sync_albums
 
 APP_NAME = "Music Forge"
 APP_SHORT = "MusicForge"
@@ -42,6 +43,7 @@ class Settings:
     music_dir: Path
     archive_dir: Path
     keep_tags: tuple[str, ...] = DEFAULT_KEEP_TAGS
+    remote: RemoteSettings | None = None
 
 
 def get_version() -> str:
@@ -120,7 +122,41 @@ def load_settings(app_dir: Path) -> Settings | None:
         if not isinstance(keep, list) or not all(isinstance(item, str) and item.strip() for item in keep):
             raise ConfigError("Le champ « keep » de [tags] doit être une liste de noms de tags.")
         keep_tags = tuple(item.strip().lower() for item in keep)
-    return Settings(*values, keep_tags=keep_tags)
+
+    remote: RemoteSettings | None = None
+    remote_data = data.get("remote")
+    if remote_data is not None:
+        if not isinstance(remote_data, dict):
+            raise ConfigError("La section [remote] est invalide.")
+        if remote_data.get("enabled", False):
+            host = remote_data.get("host")
+            user = remote_data.get("user")
+            path = remote_data.get("path", "/music")
+            if not isinstance(host, str) or not host.strip():
+                raise ConfigError("Le champ « host » de [remote] est absent.")
+            if not isinstance(user, str) or not user.strip():
+                raise ConfigError("Le champ « user » de [remote] est absent.")
+            if not isinstance(path, str) or not path.strip():
+                raise ConfigError("Le champ « path » de [remote] est absent.")
+            port = remote_data.get("port", 2222)
+            if not isinstance(port, int) or not 1 <= port <= 65535:
+                raise ConfigError("Le champ « port » de [remote] est invalide.")
+            ssh_key = remote_data.get("ssh_key")
+            if ssh_key is not None and not isinstance(ssh_key, str):
+                raise ConfigError("Le champ « ssh_key » de [remote] est invalide.")
+            scan_mode = remote_data.get("scan_mode", "container")
+            if scan_mode not in SCAN_MODES:
+                raise ConfigError(f"scan_mode doit être : {', '.join(sorted(SCAN_MODES))}.")
+            remote = RemoteSettings(
+                host=host.strip(),
+                user=user.strip(),
+                path=path.strip(),
+                port=port,
+                ssh_key=ssh_key.strip() if isinstance(ssh_key, str) and ssh_key.strip() else None,
+                delete=bool(remote_data.get("delete", False)),
+                scan_mode=scan_mode,
+            )
+    return Settings(*values, keep_tags=keep_tags, remote=remote)
 
 
 def save_settings(app_dir: Path, settings: Settings) -> None:
@@ -142,6 +178,22 @@ def save_settings(app_dir: Path, settings: Settings) -> None:
         "[tags]\n"
         f"keep = {keep}\n"
     )
+    if settings.remote is not None:
+        remote = settings.remote
+        content += (
+            "\n[remote]\n"
+            "enabled = true\n"
+            f"host = {toml_string(remote.host)}\n"
+            f"user = {toml_string(remote.user)}\n"
+            f"port = {remote.port}\n"
+            f"path = {toml_string(remote.path)}\n"
+        )
+        if remote.ssh_key:
+            content += f"ssh_key = {toml_string(remote.ssh_key)}\n"
+        content += (
+            f"delete = {'true' if remote.delete else 'false'}\n"
+            f"scan_mode = {toml_string(remote.scan_mode)}\n"
+        )
     temporary = path.with_name(path.name + ".tmp")
     try:
         temporary.write_text(content, encoding="utf-8")
@@ -207,6 +259,11 @@ def print_configuration(settings: Settings, app_dir: Path) -> None:
     print(f"  Sortie musicale : {settings.music_dir}")
     print(f"  Sortie archives  : {settings.archive_dir}")
     print(f"  Tags conservés   : {', '.join(settings.keep_tags) or '(aucun)'}")
+    if settings.remote is None:
+        print("  Distant          : non configuré")
+    else:
+        print(f"  Distant          : {settings.remote.user}@{settings.remote.host}:{settings.remote.path}")
+        print(f"                     scan={settings.remote.scan_mode} delete={settings.remote.delete}")
     print("\nDonnées internes :")
     print(f"  Temporaires      : {app_dir / 'temp'}")
     print(f"  Journaux         : {app_dir / 'logs'}")
@@ -367,6 +424,7 @@ def configure(app_dir: Path, current: Settings | None) -> Settings | None:
                 values["music"],
                 values["archive"],
                 keep_tags=current.keep_tags if current else DEFAULT_KEEP_TAGS,
+                remote=current.remote if current else None,
             )
             errors = validate_settings(settings)
             if errors:
@@ -406,6 +464,11 @@ def show_config(app_dir: Path) -> int:
     print(f"  Sortie musicale : {settings.music_dir}")
     print(f"  Sortie archives  : {settings.archive_dir}")
     print(f"  Tags conservés   : {', '.join(settings.keep_tags) or '(aucun)'}")
+    if settings.remote is None:
+        print("  Distant          : non configuré")
+    else:
+        print(f"  Distant          : {settings.remote.user}@{settings.remote.host}:{settings.remote.path}")
+        print(f"                     scan={settings.remote.scan_mode} delete={settings.remote.delete}")
     return 0
 
 
@@ -449,13 +512,20 @@ def run_list(app_dir: Path, missing_only: bool = False) -> int:
         print("Aucun album indexé.")
         return 0
     labels = {"present": "OK", "missing": "MANQUANTE", "stale": "OBSOLÈTE"}
-    print(f"{'Artiste':<28} {'Album':<34} {'Pistes':>6} {'Taille':>9}  Archive")
-    print("-" * 96)
+    remote_labels = {
+        "unknown": "INCONNU",
+        "absent": "ABSENT",
+        "present": "OK",
+        "obsolete": "OBSOLÈTE",
+    }
+    print(f"{'Artiste':<28} {'Album':<34} {'Pistes':>6} {'Taille':>9}  {'Archive':<10}  Distant")
+    print("-" * 112)
     for album in albums:
         print(
             f"{album.artist[:28]:<28} {album.album[:34]:<34} "
             f"{album.track_count:>6} {format_size(album.total_size):>9}  "
-            f"{labels.get(album.archive_status, album.archive_status)}"
+            f"{labels.get(album.archive_status, album.archive_status):<10}  "
+            f"{remote_labels.get(album.remote_status, album.remote_status)}"
         )
     print(f"\n{len(albums)} album(s).")
     return 0
@@ -476,6 +546,10 @@ def run_status(app_dir: Path) -> int:
     print(f"  Entrées nouvelles : {data['inputs_new']}")
     print(f"  Entrées traitées  : {data['inputs_processed']}")
     print(f"  Entrées en erreur : {data['inputs_error']}")
+    print(f"  Remote à jour     : {data['remote_present']}")
+    print(f"  Remote absents    : {data['remote_absent']}")
+    print(f"  Remote obsolètes  : {data['remote_obsolete']}")
+    print(f"  Remote inconnus   : {data['remote_unknown']}")
     return 0
 
 
@@ -538,6 +612,15 @@ def run_doctor(app_dir: Path) -> int:
                             print("      AVERTISSEMENT : moins de 1 Gio libre")
                     except OSError as exc:
                         print(f"    Disque {label:<12}: erreur — {exc}")
+                if settings.remote is None:
+                    print("    Distant        : non configuré")
+                else:
+                    print(f"    Distant        : {settings.remote.user}@{settings.remote.host}:{settings.remote.path}")
+                    print(f"                     scan={settings.remote.scan_mode} delete={settings.remote.delete}")
+                    for tool in ("rsync", "ssh"):
+                        if shutil.which(tool) is None:
+                            print(f"      ERREUR : {tool} introuvable")
+                            ok = False
 
     print("  Outils :")
     for name in ("ffmpeg", "ffprobe"):
@@ -949,6 +1032,14 @@ def build_parser() -> argparse.ArgumentParser:
                         help="avec --list-albums, afficher seulement les archives manquantes/obsolètes")
     parser.add_argument("--status", action="store_true", help="afficher le résumé de l'index")
     parser.add_argument("--doctor", action="store_true", help="diagnostic de l'installation")
+    parser.add_argument("--remote-scan", action="store_true", help="lister la bibliothèque distante en SSH")
+    parser.add_argument("--remote-delete", default=None, metavar="ARTISTE/ALBUM",
+                        help="supprimer un album distant (double confirmation)")
+    parser.add_argument("--sync", action="store_true", help="envoyer les albums distants absents/obsolètes")
+    parser.add_argument("--sync-album", type=Path, default=None, help="envoyer un album local précis")
+    parser.add_argument("--sync-delete", action="store_true", help="autoriser --delete pendant la synchro")
+    parser.add_argument("--yes", action="store_true", help="ne pas demander confirmation (--sync-delete / --remote-delete)")
+    parser.add_argument("--bwlimit", default=None, help="limite rsync, ex. 10M")
     input_group = parser.add_mutually_exclusive_group()
     input_group.add_argument("--keep-input", action="store_true", help="conserver les ZIP bruts sans demander déplacement/suppression")
     input_group.add_argument("--delete-input", action="store_true", help="supprimer les ZIP après réussite, sans demander")
@@ -1001,7 +1092,16 @@ def main(argv: list[str] | None = None) -> int:
         if not ask("Lancer le traitement maintenant ?", True):
             return 0
     elif settings is None:
-        if args.dry_run or args.scan_library or args.list_albums or args.status:
+        if (
+            args.dry_run
+            or args.scan_library
+            or args.list_albums
+            or args.status
+            or args.remote_scan
+            or args.remote_delete
+            or args.sync
+            or args.sync_album
+        ):
             print(f"[ERREUR] Aucune configuration. Lancez d'abord « {APP_SHORT} --configure ».")
             return 1
         settings = first_run(app_dir)
@@ -1026,6 +1126,72 @@ def main(argv: list[str] | None = None) -> int:
             return code
     if args.status:
         return run_status(app_dir)
+
+    if args.remote_scan or args.remote_delete or args.sync or args.sync_album:
+        if settings.remote is None:
+            print("[ERREUR] Aucune configuration [remote] active.")
+            print("Ajoutez une section [remote] avec enabled = true dans settings.toml.")
+            return 1
+        database = library_db.db_path(app_dir)
+        if args.remote_delete:
+            return delete_album(
+                settings.remote,
+                args.remote_delete,
+                db_path=database if database.is_file() else None,
+                dry_run=args.dry_run,
+                assume_yes=args.yes,
+            )
+        report = library_db.scan(
+            settings.music_dir,
+            settings.archive_dir,
+            settings.input_dir,
+            database,
+        )
+        print(f"Index local : {report.albums} album(s), {report.tracks} piste(s).")
+        if args.sync or args.remote_scan:
+            remote_paths = run_remote_scan(settings.remote)
+            if remote_paths is None:
+                return 1
+            counts = library_db.update_remote_scan(database, remote_paths)
+            print(f"Albums distants : {len(remote_paths)}")
+            print(
+                f"  À jour={counts.get('present', 0)} "
+                f"absents={counts.get('absent', 0)} "
+                f"obsolètes={counts.get('obsolete', 0)}"
+            )
+            if args.remote_scan and not (args.sync or args.sync_album):
+                return 0
+        if args.sync_album:
+            album_path = args.sync_album.expanduser().resolve()
+            if not album_path.is_dir():
+                print(f"[ERREUR] Album introuvable : {album_path}")
+                return 1
+            try:
+                album_path.relative_to(settings.music_dir.resolve())
+            except ValueError:
+                print(f"[ERREUR] Album hors bibliothèque : {album_path}")
+                return 1
+            albums = [album_path]
+        else:
+            rows = library_db.list_albums(database)
+            albums = [
+                row.path
+                for row in rows
+                if row.remote_status in {"absent", "obsolete", "unknown"} and row.path.is_dir()
+            ]
+        if not albums:
+            print("Tous les albums locaux sont à jour sur le serveur.")
+            return 0
+        return sync_albums(
+            settings.music_dir,
+            settings.remote,
+            albums,
+            database,
+            dry_run=args.dry_run,
+            delete=args.sync_delete or settings.remote.delete,
+            assume_yes=args.yes,
+            bwlimit=args.bwlimit,
+        )
 
     if args.rebuild_archives and args.verify_archives:
         print("[ERREUR] --rebuild-archives et --verify-archives sont incompatibles.")
