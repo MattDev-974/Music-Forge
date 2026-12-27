@@ -65,8 +65,10 @@ class MusicForgeApp(App[None]):
     BINDINGS = [
         ("r", "refresh", "Scanner"),
         ("i", "import", "Importer"),
-        ("a", "archive", "Archiver"),
-        ("v", "verify", "Vérifier"),
+        ("a", "archive", "Archiver l'album"),
+        ("A", "archive_all", "Archiver tout"),
+        ("v", "verify", "Vérifier l'album"),
+        ("V", "verify_all", "Vérifier tout"),
         ("q", "quit", "Quitter"),
     ]
 
@@ -79,6 +81,7 @@ class MusicForgeApp(App[None]):
         self._busy = False
         self._started = False
         self._log_history: list[str] = []
+        self._albums: list = []
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=True)
@@ -131,6 +134,7 @@ class MusicForgeApp(App[None]):
         table = self.query_one("#albums-table", DataTable)
         table.clear()
         labels = {"present": "OK", "missing": "MANQUANTE", "stale": "OBSOLÈTE"}
+        self._albums = albums
         for album in albums:
             table.add_row(
                 album.artist,
@@ -231,11 +235,46 @@ class MusicForgeApp(App[None]):
     def action_import(self) -> None:
         self._start_action("import", ["--keep-input"], "Import des entrées...")
 
+    def selected_album(self):
+        try:
+            if self.query_one(TabbedContent).active != "library":
+                return None
+            table = self.query_one("#albums-table", DataTable)
+            row = table.cursor_row
+            if 0 <= row < len(self._albums):
+                return self._albums[row]
+        except Exception:
+            pass
+        return None
+
     def action_archive(self) -> None:
-        self._start_action("archive", ["--rebuild-archives"], "Reconstruction des archives...", confirm=True)
+        album = self.selected_album()
+        if album is None:
+            self.action_archive_all()
+            return
+        self._start_action(
+            "archive",
+            ["--rebuild-archives", "--album-path", str(album.path)],
+            f"Archiver « {album.artist} — {album.album} »",
+            confirm=True,
+        )
+
+    def action_archive_all(self) -> None:
+        self._start_action("archive", ["--rebuild-archives"], "Reconstruire toutes les archives", confirm=True)
 
     def action_verify(self) -> None:
-        self._start_action("verify", ["--verify-archives"], "Vérification bibliothèque/archives...")
+        album = self.selected_album()
+        if album is None:
+            self.action_verify_all()
+            return
+        self._start_action(
+            "verify",
+            ["--verify-archives", "--album-path", str(album.path)],
+            f"Vérifier « {album.artist} — {album.album} »",
+        )
+
+    def action_verify_all(self) -> None:
+        self._start_action("verify", ["--verify-archives"], "Vérifier toutes les archives")
 
     def _start_action(self, name: str, args: list[str], label: str, confirm: bool = False) -> None:
         if self.settings is None:

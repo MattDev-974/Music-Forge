@@ -98,6 +98,7 @@ music-forge --show-config      # afficher la configuration
 music-forge --scan-library     # mettre à jour l'index SQLite
 music-forge --list-albums      # lister les albums indexés
 music-forge --status           # résumé de la bibliothèque
+music-forge --doctor           # diagnostic de l'installation
 music-forge --keep-input       # conserver sans demander quoi faire
 music-forge --delete-input     # supprimer après réussite, sans demander
 music-forge --quarantine-errors
@@ -176,6 +177,19 @@ La TUI permet de :
 - reconstruire les archives ;
 - vérifier bibliothèque et archives ;
 - suivre l’avancement dans le journal.
+
+Raccourcis : `a` archive l’album sélectionné, `A` toutes les archives,
+`v` vérifie l’album sélectionné, `V` toute la bibliothèque, `r` scanne,
+`i` importe.
+
+### Diagnostic
+
+```bash
+music-forge --doctor
+```
+
+Vérifie la configuration, les dossiers, l’espace disque, FFmpeg/ffprobe,
+l’index SQLite et la disponibilité de la TUI.
 
 ### Index de bibliothèque
 
@@ -292,6 +306,7 @@ Les utilisateurs reçoivent la mise à jour en relançant `install.sh` ou
 - Music Forge : GPL-3.0-or-later, voir [`LICENSE`](LICENSE).
 - Inventaire des dépendances et licences :
   [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md).
+- Historique des versions : [`CHANGELOG.md`](CHANGELOG.md).
 
 Les noms de fichiers musicaux, les rapports et la configuration locale ne sont
 jamais versionnés.

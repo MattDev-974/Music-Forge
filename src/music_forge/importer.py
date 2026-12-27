@@ -2033,11 +2033,22 @@ def make_album_for_dir(layout: Layout, artist_name: str, album_dir: Path) -> Alb
     )
 
 
-def rebuild_archives(layout: Layout, options: Options) -> int:
-    albums = music_album_dirs(layout)
+def _select_albums(
+    albums: list[tuple[str, Path]], album_path: Path | None
+) -> list[tuple[str, Path]]:
+    if album_path is None:
+        return albums
+    target = album_path.expanduser().resolve()
+    return [(artist, path) for artist, path in albums if path.resolve() == target]
+
+
+def rebuild_archives(
+    layout: Layout, options: Options, album_path: Path | None = None
+) -> int:
+    albums = _select_albums(music_album_dirs(layout), album_path)
     if not albums:
         print("Aucun album audio trouvé dans Music.")
-        return EXIT_OK
+        return EXIT_GENERAL if album_path is not None else EXIT_OK
     print_box("RECONSTRUCTION DES ARCHIVES", [f"Albums : {len(albums)}"])
     errors = 0
     for artist_name, album_dir in albums:
@@ -2067,11 +2078,13 @@ def rebuild_archives(layout: Layout, options: Options) -> int:
     return EXIT_ARCHIVE if errors else EXIT_OK
 
 
-def verify_archives(layout: Layout, options: Options) -> int:
-    albums = music_album_dirs(layout)
+def verify_archives(
+    layout: Layout, options: Options, album_path: Path | None = None
+) -> int:
+    albums = _select_albums(music_album_dirs(layout), album_path)
     if not albums:
         print("Aucun album audio trouvé dans Music.")
-        return EXIT_OK
+        return EXIT_GENERAL if album_path is not None else EXIT_OK
     print_box("VÉRIFICATION MUSIC / ARCHIVE", [f"Albums : {len(albums)}"])
     missing: list[Path] = []
     mismatched: list[Path] = []
@@ -2156,6 +2169,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                         help="déplace les ZIP en erreur vers A_verifier")
     parser.add_argument("--rebuild-archives", action="store_true",
                         help="recrée les ZIP propres depuis Music")
+    parser.add_argument("--album-path", type=Path, default=None,
+                        help="limiter --rebuild-archives/--verify-archives à cet album")
     parser.add_argument("--verify-archives", action="store_true",
                         help="vérifie la correspondance Music / Archive")
     parser.add_argument("--convert-lossy-to-flac", action="store_true",
@@ -2192,9 +2207,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"❌ {exc.message}")
         return exc.code
     if args.verify_archives:
-        return verify_archives(layout, options)
+        return verify_archives(layout, options, album_path=args.album_path)
     if args.rebuild_archives:
-        return rebuild_archives(layout, options)
+        return rebuild_archives(layout, options, album_path=args.album_path)
 
     inputs = discover_inputs(layout)
     if not inputs:

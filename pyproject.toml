@@ -62,6 +62,7 @@ include = [
     "/packaging",
     "/install.sh",
     "/README.md",
+    "/CHANGELOG.md",
     "/LICENSE",
     "/THIRD_PARTY_LICENSES.md",
     "/pyproject.toml",
@@ -79,3 +80,6 @@ ignore = ["E501"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra"
+markers = [
+    "integration: tests requiring ffmpeg and ffprobe",
+]

@@ -479,6 +479,101 @@ def run_status(app_dir: Path) -> int:
     return 0
 
 
+def _tool_status(app_dir: Path, name: str) -> tuple[str | None, str]:
+    local = app_dir / "bin" / name
+    path = local if local.is_file() else shutil.which(name)
+    if path is None:
+        return None, "introuvable"
+    try:
+        result = subprocess.run(
+            [str(path), "-version"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        text = (result.stdout or result.stderr or "").strip().splitlines()
+        return str(path), text[0] if text else "présent"
+    except Exception as exc:
+        return str(path), f"erreur : {exc}"
+
+
+def run_doctor(app_dir: Path) -> int:
+    print(f"{APP_NAME} — diagnostic")
+    print("=" * 72)
+    ok = True
+    print(f"  Version           : {APP_VERSION}")
+    print(f"  Python            : {sys.version.split()[0]}")
+    print(f"  Dossier de travail: {app_dir}")
+
+    try:
+        settings = load_settings(app_dir)
+    except ConfigError as exc:
+        settings = None
+        print(f"  Configuration    : ERREUR — {exc}")
+        ok = False
+    else:
+        if settings is None:
+            print(f"  Configuration    : absente ({config_path(app_dir)})")
+            print("                     lancez music-forge --configure")
+        else:
+            print(f"  Configuration    : {config_path(app_dir)}")
+            print(f"    Entrée         : {settings.input_dir}")
+            print(f"    Bibliothèque   : {settings.music_dir}")
+            print(f"    Archives       : {settings.archive_dir}")
+            problems = validate_settings(settings)
+            if problems:
+                ok = False
+                print("    Validation     : ERREUR")
+                for problem in problems:
+                    print(f"      - {problem}")
+            else:
+                print("    Validation     : OK")
+                for label, path in (("bibliothèque", settings.music_dir), ("archives", settings.archive_dir)):
+                    try:
+                        usage = shutil.disk_usage(path if path.exists() else path.parent)
+                        free = usage.free
+                        print(f"    Disque {label:<12}: {format_size(free)} libres")
+                        if free < 1024**3:
+                            print("      AVERTISSEMENT : moins de 1 Gio libre")
+                    except OSError as exc:
+                        print(f"    Disque {label:<12}: erreur — {exc}")
+
+    print("  Outils :")
+    for name in ("ffmpeg", "ffprobe"):
+        path, status = _tool_status(app_dir, name)
+        print(f"    {name:<8} : {path or '—'}")
+        print(f"               {status}")
+        if path is None:
+            ok = False
+
+    database = library_db.db_path(app_dir)
+    if database.is_file():
+        try:
+            data = library_db.summary(database)
+            print(f"  Index             : {database}")
+            print(f"    Albums={data['albums']} pistes={data['tracks']} "
+                  f"archives_ok={data['archives_present']} absentes={data['archives_missing']} "
+                  f"obsolètes={data['archives_stale']}")
+        except Exception as exc:
+            print(f"  Index             : ERREUR — {exc}")
+            ok = False
+    else:
+        print("  Index             : absent (music-forge --scan-library)")
+
+    try:
+        import importlib.util
+
+        has_tui = importlib.util.find_spec("textual") is not None
+    except Exception:
+        has_tui = False
+    print(f"  TUI Textual       : {'disponible' if has_tui else 'non installée (pip install music-forge[tui])'}")
+
+    print("=" * 72)
+    print("Diagnostic : OK" if ok else "Diagnostic : problèmes détectés")
+    return 0 if ok else 1
+
+
 def ensure_tools(app_dir: Path) -> dict[str, str]:
     bin_dir = app_dir / "bin"
     bin_dir.mkdir(exist_ok=True)
@@ -853,12 +948,15 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--missing-archive", action="store_true",
                         help="avec --list-albums, afficher seulement les archives manquantes/obsolètes")
     parser.add_argument("--status", action="store_true", help="afficher le résumé de l'index")
+    parser.add_argument("--doctor", action="store_true", help="diagnostic de l'installation")
     input_group = parser.add_mutually_exclusive_group()
     input_group.add_argument("--keep-input", action="store_true", help="conserver les ZIP bruts sans demander déplacement/suppression")
     input_group.add_argument("--delete-input", action="store_true", help="supprimer les ZIP après réussite, sans demander")
     parser.add_argument("--quarantine-errors", action="store_true", help="déplacer les ZIP en erreur dans quarantine/input")
     parser.add_argument("--rebuild-archives", action="store_true", help="recréer les ZIP propres depuis la bibliothèque")
     parser.add_argument("--verify-archives", action="store_true", help="vérifier la bibliothèque et les archives")
+    parser.add_argument("--album-path", type=Path, default=None,
+                        help="limiter --rebuild-archives/--verify-archives à cet album")
     parser.add_argument("--convert-lossy-to-flac", action="store_true", help="autoriser explicitement lossy → FLAC")
     parser.add_argument("--alac-to-flac", action="store_true", help="convertir l'ALAC en FLAC")
     parser.add_argument("--keep-staging", action="store_true", help="conserver temp/job-* en cas d'erreur")
@@ -876,6 +974,9 @@ def main(argv: list[str] | None = None) -> int:
     except OSError as exc:
         print(f"[ERREUR] Dossier de l'application non accessible : {exc}")
         return 1
+
+    if args.doctor:
+        return run_doctor(app_dir)
 
     if args.ui:
         return open_tui()
@@ -944,9 +1045,9 @@ def main(argv: list[str] | None = None) -> int:
         cover_policy=args.cover_policy,
     )
     if args.verify_archives:
-        return engine.verify_archives(layout, options)
+        return engine.verify_archives(layout, options, album_path=args.album_path)
     if args.rebuild_archives:
-        return engine.rebuild_archives(layout, options)
+        return engine.rebuild_archives(layout, options, album_path=args.album_path)
 
     try:
         ensure_tools(app_dir)

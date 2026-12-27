@@ -18,4 +18,13 @@ jobs:
       - run: bash -n install.sh
       - run: uv sync --extra dev --python ${{ matrix.python-version }}
       - run: uv run --no-sync ruff check .
-      - run: uv run --no-sync pytest
+      - run: uv run --no-sync pytest -m "not integration"
+
+  integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: uv sync --extra dev --python 3.13
+      - run: uv run --no-sync pytest -m integration

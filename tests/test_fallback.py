@@ -65,3 +65,15 @@ def test_folder_fallback_keeps_tags(tmp_path: Path) -> None:
     assert track.album == "Tag Album"
     assert track.album_artist == "Tag Artiste"
     assert track.warnings == []
+
+
+def test_select_albums_filters_by_path(tmp_path: Path) -> None:
+    from music_forge import importer
+
+    album_a = tmp_path / "Artiste" / "Album A"
+    album_b = tmp_path / "Artiste" / "Album B"
+    albums = [("Artiste", album_a), ("Artiste", album_b)]
+
+    assert importer._select_albums(albums, None) == albums
+    assert importer._select_albums(albums, album_a) == [("Artiste", album_a)]
+    assert importer._select_albums(albums, tmp_path / "Autre") == []
