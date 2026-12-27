@@ -276,9 +276,16 @@ Publier une nouvelle version :
 ./scripts/release.sh
 ```
 
-Le script construit l'archive, crée le tag `vX.Y.Z`, la pousse et publie la
-Release GitHub avec le fichier `.sha256`. Les utilisateurs la reçoivent en
-relançant `install.sh`.
+Par défaut, le script crée et pousse le tag `vX.Y.Z` ; GitHub Actions construit
+et publie la Release avec l'archive, le `.sha256` et `install.sh`. Pour publier
+depuis la machine locale :
+
+```bash
+./scripts/release.sh --local
+```
+
+Les utilisateurs reçoivent la mise à jour en relançant `install.sh` ou
+`music-forge-update`.
 
 ## Licence et composants tiers
 
