@@ -791,6 +791,9 @@ def run_import(layout: engine.Layout, settings: Settings, app_dir: Path, args: a
             successful_zips.append((item, outcome))
     failures = [code for code in codes if code != 0]
     success = len(codes) - len(failures)
+    print("\n" + "═" * (engine.BOX_WIDTH + 2))
+    print(f"Import(s) réussi(s) : {success}/{len(codes)}")
+    dispose_successful_zips(successful_zips, settings, app_dir, registry, args)
     database = library_db.db_path(app_dir)
     if database.is_file():
         for kind, item, outcome in results:
@@ -810,9 +813,6 @@ def run_import(layout: engine.Layout, settings: Settings, app_dir: Path, args: a
             )
         except Exception:
             pass
-    print("\n" + "═" * (engine.BOX_WIDTH + 2))
-    print(f"Import(s) réussi(s) : {success}/{len(codes)}")
-    dispose_successful_zips(successful_zips, settings, app_dir, registry, args)
     if not failures:
         return 0
     unique = sorted(set(failures))
@@ -928,11 +928,6 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     layout = make_layout(app_dir, settings)
-    try:
-        ensure_tools(app_dir)
-    except SystemExit as exc:
-        return int(exc.code or 1)
-
     handle_interrupted_jobs(app_dir, args.dry_run)
 
     options = engine.Options(
@@ -949,6 +944,11 @@ def main(argv: list[str] | None = None) -> int:
         return engine.verify_archives(layout, options)
     if args.rebuild_archives:
         return engine.rebuild_archives(layout, options)
+
+    try:
+        ensure_tools(app_dir)
+    except SystemExit as exc:
+        return int(exc.code or 1)
     return run_import(layout, settings, app_dir, args)
 
 
