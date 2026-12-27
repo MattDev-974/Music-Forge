@@ -229,15 +229,15 @@ class MusicForgeApp(App[None]):
         self.scan_library()
 
     def action_import(self) -> None:
-        self.run_action("import", ["--keep-input"], "Import des entrées...")
+        self._start_action("import", ["--keep-input"], "Import des entrées...")
 
     def action_archive(self) -> None:
-        self.run_action("archive", ["--rebuild-archives"], "Reconstruction des archives...", confirm=True)
+        self._start_action("archive", ["--rebuild-archives"], "Reconstruction des archives...", confirm=True)
 
     def action_verify(self) -> None:
-        self.run_action("verify", ["--verify-archives"], "Vérification bibliothèque/archives...")
+        self._start_action("verify", ["--verify-archives"], "Vérification bibliothèque/archives...")
 
-    def run_action(self, name: str, args: list[str], label: str, confirm: bool = False) -> None:
+    def _start_action(self, name: str, args: list[str], label: str, confirm: bool = False) -> None:
         if self.settings is None:
             self.notify("Aucune configuration. Lancez music-forge --configure.", severity="error")
             return
@@ -246,13 +246,13 @@ class MusicForgeApp(App[None]):
             return
         self._busy = True
         self.run_worker(
-            self._run_action(name, args, label, confirm),
+            self._execute_action(name, args, label, confirm),
             name=name,
             exclusive=True,
             group="actions",
         )
 
-    async def _run_action(self, name: str, args: list[str], label: str, confirm: bool) -> None:
+    async def _execute_action(self, name: str, args: list[str], label: str, confirm: bool) -> None:
         try:
             if confirm:
                 accepted = await self.push_screen_wait(
