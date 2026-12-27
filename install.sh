@@ -119,7 +119,8 @@ else
   api_url="https://api.github.com/repos/$REPO/releases/latest"
 fi
 
-release_json="$(curl -fsSL "$api_url")" || fail "aucune Release trouvée pour $REPO."
+release_json="$(curl -fsSL -H 'Cache-Control: no-cache' -H 'Pragma: no-cache' "$api_url")" \
+  || fail "aucune Release trouvée pour $REPO."
 tag="$(printf '%s\n' "$release_json" | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -n1)"
 asset_url="$(printf '%s\n' "$release_json" | grep -oE "https://[^\"]*/$ASSET_NAME" | head -n1 || true)"
 
