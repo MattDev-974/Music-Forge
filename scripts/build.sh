@@ -21,6 +21,7 @@ if [[ "${RUN[1]}" == "-m" ]]; then
     --name MusicForge \
     --paths src \
     --collect-all mutagen \
+    --collect-all textual \
     --add-data "config/settings.example.toml:config" \
     packaging/entrypoint.py
 else
@@ -31,6 +32,7 @@ else
     --name MusicForge \
     --paths src \
     --collect-all mutagen \
+    --collect-all textual \
     --add-data "config/settings.example.toml:config" \
     packaging/entrypoint.py
 fi

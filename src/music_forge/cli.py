@@ -21,6 +21,7 @@ except ModuleNotFoundError:  # Python 3.10
 
 from . import __version__ as APP_VERSION
 from . import importer as engine
+from .library import db as library_db
 from .media import TAGS_A_CONSERVER as DEFAULT_KEEP_TAGS
 
 APP_NAME = "Music Forge"
@@ -405,6 +406,76 @@ def show_config(app_dir: Path) -> int:
     return 0
 
 
+def format_size(size: int) -> str:
+    value = float(size)
+    for unit in ("o", "Kio", "Mio", "Gio", "Tio"):
+        if value < 1024 or unit == "Tio":
+            return f"{int(value)} o" if unit == "o" else f"{value:.1f} {unit}"
+        value /= 1024
+    return f"{size} o"
+
+
+def run_scan(settings: Settings, app_dir: Path, deep: bool = False, verbose: bool = False) -> int:
+    database = library_db.db_path(app_dir)
+    progress = (lambda message: print(f"  {message}")) if verbose else None
+    report = library_db.scan(
+        settings.music_dir,
+        settings.archive_dir,
+        settings.input_dir,
+        database,
+        deep=deep,
+        progress=progress,
+    )
+    print(f"Index mis à jour : {database}")
+    print(f"  Albums          : {report.albums}")
+    print(f"  Pistes          : {report.tracks}")
+    print(f"  Archives OK     : {report.archives_present}")
+    print(f"  Archives absentes: {report.archives_missing}")
+    print(f"  Archives obsolètes: {report.archives_stale}")
+    print(f"  Entrées         : {report.inputs}")
+    return 0
+
+
+def run_list(app_dir: Path, missing_only: bool = False) -> int:
+    database = library_db.db_path(app_dir)
+    if not database.is_file():
+        print("Aucun index. Lancez d'abord « music-forge --scan-library ».")
+        return 1
+    albums = library_db.list_albums(database, missing_only=missing_only)
+    if not albums:
+        print("Aucun album indexé.")
+        return 0
+    labels = {"present": "OK", "missing": "MANQUANTE", "stale": "OBSOLÈTE"}
+    print(f"{'Artiste':<28} {'Album':<34} {'Pistes':>6} {'Taille':>9}  Archive")
+    print("-" * 96)
+    for album in albums:
+        print(
+            f"{album.artist[:28]:<28} {album.album[:34]:<34} "
+            f"{album.track_count:>6} {format_size(album.total_size):>9}  "
+            f"{labels.get(album.archive_status, album.archive_status)}"
+        )
+    print(f"\n{len(albums)} album(s).")
+    return 0
+
+
+def run_status(app_dir: Path) -> int:
+    database = library_db.db_path(app_dir)
+    if not database.is_file():
+        print("Aucun index. Lancez d'abord « music-forge --scan-library ».")
+        return 1
+    data = library_db.summary(database)
+    print(f"Index : {database}")
+    print(f"  Albums            : {data['albums']}")
+    print(f"  Pistes            : {data['tracks']}")
+    print(f"  Archives présentes: {data['archives_present']}")
+    print(f"  Archives absentes : {data['archives_missing']}")
+    print(f"  Archives obsolètes: {data['archives_stale']}")
+    print(f"  Entrées nouvelles : {data['inputs_new']}")
+    print(f"  Entrées traitées  : {data['inputs_processed']}")
+    print(f"  Entrées en erreur : {data['inputs_error']}")
+    return 0
+
+
 def ensure_tools(app_dir: Path) -> dict[str, str]:
     bin_dir = app_dir / "bin"
     bin_dir.mkdir(exist_ok=True)
@@ -639,6 +710,24 @@ def dispose_successful_zips(
             append_report(outcome, "ZIP conservé sans marquage (sera retraité).")
 
 
+def group_audio_inputs(paths: list[Path]) -> list[list[Path]]:
+    """Regroupe les fichiers audio isolés par album, pour éviter les albums d'une piste."""
+    groups: dict[tuple[str, str], list[Path]] = {}
+    singles: list[list[Path]] = []
+    for path in paths:
+        try:
+            track = engine.read_track(path)
+        except Exception:
+            track = None
+        if track is None or not track.album:
+            singles.append([path])
+            continue
+        artist = (track.album_artist or track.artist or "").casefold()
+        key = (artist, track.album.casefold())
+        groups.setdefault(key, []).append(path)
+    return list(groups.values()) + singles
+
+
 def run_import(layout: engine.Layout, settings: Settings, app_dir: Path, args: argparse.Namespace) -> int:
     options = engine.Options(
         dry_run=args.dry_run,
@@ -648,6 +737,7 @@ def run_import(layout: engine.Layout, settings: Settings, app_dir: Path, args: a
         alac_to_flac=args.alac_to_flac,
         keep_staging=args.keep_staging,
         verbose=args.verbose,
+        cover_policy=args.cover_policy,
     )
     print_box(APP_NAME, ["ZIP musicaux → bibliothèque musicale + archives propres"])
     print_configuration(settings, app_dir)
@@ -656,7 +746,8 @@ def run_import(layout: engine.Layout, settings: Settings, app_dir: Path, args: a
     print("\nRecherche des archives...")
     registry = ProcessedRegistry(app_dir)
     raw_inputs = engine.discover_inputs(layout)
-    inputs: list[tuple[str, Path]] = []
+    inputs: list[tuple[str, object]] = []
+    audio_paths: list[Path] = []
     skipped: list[Path] = []
     for kind, path in raw_inputs:
         if kind == "folder" and path.name.casefold() in {"traites", "processed", "_traites"}:
@@ -664,7 +755,15 @@ def run_import(layout: engine.Layout, settings: Settings, app_dir: Path, args: a
         if kind == "zip" and registry.is_processed(path):
             skipped.append(path)
             continue
-        inputs.append((kind, path))
+        if kind == "audio":
+            audio_paths.append(path)
+        else:
+            inputs.append((kind, path))
+    for group in group_audio_inputs(audio_paths):
+        if len(group) == 1:
+            inputs.append(("audio", group[0]))
+        else:
+            inputs.append(("audio-group", group))
     if skipped:
         print(f"{len(skipped)} ZIP déjà marqué(s) comme traité(s) :")
         for path in skipped[:10]:
@@ -678,13 +777,39 @@ def run_import(layout: engine.Layout, settings: Settings, app_dir: Path, args: a
 
     codes: list[int] = []
     successful_zips: list[tuple[Path, engine.Outcome]] = []
-    for kind, path in inputs:
-        outcome = engine.process_zip(path, layout, options) if kind == "zip" else engine.process_direct(path, layout, options)
+    results: list[tuple[str, object, engine.Outcome]] = []
+    for kind, item in inputs:
+        if kind == "zip":
+            outcome = engine.process_zip(item, layout, options)
+        elif kind == "audio-group":
+            outcome = engine.process_direct_group(item, layout, options)
+        else:
+            outcome = engine.process_direct(item, layout, options)
         codes.append(outcome.code)
+        results.append((kind, item, outcome))
         if kind == "zip" and outcome.success:
-            successful_zips.append((path, outcome))
+            successful_zips.append((item, outcome))
     failures = [code for code in codes if code != 0]
     success = len(codes) - len(failures)
+    database = library_db.db_path(app_dir)
+    if database.is_file():
+        for kind, item, outcome in results:
+            paths = item if kind == "audio-group" else [item]
+            status = "processed" if outcome.success else "error"
+            error = None if outcome.success else (outcome.errors[0] if outcome.errors else None)
+            for path in paths:
+                library_db.mark_input(database, path, status, error)
+        for path in skipped:
+            library_db.mark_input(database, path, "processed")
+        try:
+            library_db.scan(
+                settings.music_dir,
+                settings.archive_dir,
+                settings.input_dir,
+                database,
+            )
+        except Exception:
+            pass
     print("\n" + "═" * (engine.BOX_WIDTH + 2))
     print(f"Import(s) réussi(s) : {success}/{len(codes)}")
     dispose_successful_zips(successful_zips, settings, app_dir, registry, args)
@@ -692,6 +817,18 @@ def run_import(layout: engine.Layout, settings: Settings, app_dir: Path, args: a
         return 0
     unique = sorted(set(failures))
     return unique[0] if len(unique) == 1 else 1
+
+
+def open_tui() -> int:
+    try:
+        from .tui.app import run_tui
+    except ImportError:
+        print(
+            "Interface texte indisponible. Installez-la avec : "
+            "pip install 'music-forge[tui]'"
+        )
+        return 1
+    return run_tui(get_app_dir())
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -703,6 +840,16 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--dry-run", action="store_true", help="simulation complète, aucune modification")
     parser.add_argument("--configure", action="store_true", help="modifier les trois dossiers")
     parser.add_argument("--show-config", action="store_true", help="afficher la configuration")
+    parser.add_argument("--ui", "--tui", dest="ui", action="store_true",
+                        help="ouvrir l'interface texte interactive")
+    parser.add_argument("--scan-library", "--scan", dest="scan_library", action="store_true",
+                        help="analyser la bibliothèque et mettre à jour l'index SQLite")
+    parser.add_argument("--deep", action="store_true",
+                        help="vérification complète des archives pendant le scan")
+    parser.add_argument("--list-albums", action="store_true", help="lister les albums indexés")
+    parser.add_argument("--missing-archive", action="store_true",
+                        help="avec --list-albums, afficher seulement les archives manquantes/obsolètes")
+    parser.add_argument("--status", action="store_true", help="afficher le résumé de l'index")
     input_group = parser.add_mutually_exclusive_group()
     input_group.add_argument("--keep-input", action="store_true", help="conserver les ZIP bruts sans demander déplacement/suppression")
     input_group.add_argument("--delete-input", action="store_true", help="supprimer les ZIP après réussite, sans demander")
@@ -712,6 +859,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--convert-lossy-to-flac", action="store_true", help="autoriser explicitement lossy → FLAC")
     parser.add_argument("--alac-to-flac", action="store_true", help="convertir l'ALAC en FLAC")
     parser.add_argument("--keep-staging", action="store_true", help="conserver temp/job-* en cas d'erreur")
+    parser.add_argument("--cover-policy", choices=("majority", "first", "largest", "none"),
+                        default="majority", help="choix de la pochette intégrée (défaut : majority)")
     parser.add_argument("--verbose", action="store_true")
     return parser
 
@@ -724,6 +873,9 @@ def main(argv: list[str] | None = None) -> int:
     except OSError as exc:
         print(f"[ERREUR] Dossier de l'application non accessible : {exc}")
         return 1
+
+    if args.ui:
+        return open_tui()
 
     if args.show_config:
         return show_config(app_dir)
@@ -745,8 +897,8 @@ def main(argv: list[str] | None = None) -> int:
         if not ask("Lancer le traitement maintenant ?", True):
             return 0
     elif settings is None:
-        if args.dry_run:
-            print(f"[ERREUR] Aucune configuration. Lancez d'abord « {APP_SHORT} » sans --dry-run.")
+        if args.dry_run or args.scan_library or args.list_albums or args.status:
+            print(f"[ERREUR] Aucune configuration. Lancez d'abord « {APP_SHORT} --configure ».")
             return 1
         settings = first_run(app_dir)
         if settings is None:
@@ -759,6 +911,17 @@ def main(argv: list[str] | None = None) -> int:
     except ConfigError as exc:
         print(f"[ERREUR] {exc}")
         return 1
+
+    if args.scan_library:
+        code = run_scan(settings, app_dir, deep=args.deep, verbose=args.verbose)
+        if code != 0 or not (args.list_albums or args.status):
+            return code
+    if args.list_albums:
+        code = run_list(app_dir, missing_only=args.missing_archive)
+        if code != 0 or not args.status:
+            return code
+    if args.status:
+        return run_status(app_dir)
 
     if args.rebuild_archives and args.verify_archives:
         print("[ERREUR] --rebuild-archives et --verify-archives sont incompatibles.")
@@ -780,6 +943,7 @@ def main(argv: list[str] | None = None) -> int:
         alac_to_flac=args.alac_to_flac,
         keep_staging=args.keep_staging,
         verbose=args.verbose,
+        cover_policy=args.cover_policy,
     )
     if args.verify_archives:
         return engine.verify_archives(layout, options)

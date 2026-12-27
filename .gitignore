@@ -1,6 +1,9 @@
 # Données privées / générées à l'exécution
 /config/settings.toml
 /config/processed_zips.tsv
+/library.db
+/library.db-wal
+/library.db-shm
 /logs/
 /temp/
 /quarantine/

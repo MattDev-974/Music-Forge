@@ -28,10 +28,14 @@ dependencies = ["mutagen>=1.47,<2"]
 dynamic = ["version"]
 
 [project.optional-dependencies]
+tui = [
+    "textual>=8.0,<9",
+]
 dev = [
     "pyinstaller>=6.11,<7",
     "pytest>=8.3,<9",
     "ruff>=0.8,<1",
+    "textual>=8.0,<9",
 ]
 
 [project.scripts]

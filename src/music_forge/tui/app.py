@@ -1,0 +1,298 @@
+# -*- coding: utf-8 -*-
+"""Interface texte Music Forge (Textual)."""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import sys
+from pathlib import Path
+
+from textual import work
+from textual.app import App, ComposeResult
+from textual.containers import Container, Horizontal
+from textual.screen import ModalScreen
+from textual.widgets import Button, DataTable, Footer, Header, RichLog, Static, TabbedContent, TabPane
+
+from .. import cli
+from ..library import db as library_db
+
+
+class ConfirmScreen(ModalScreen[bool]):
+    """Petite confirmation modale Oui/Non."""
+
+    BINDINGS = [("y", "yes", "Oui"), ("n", "no", "Non"), ("escape", "no", "Annuler")]
+
+    def __init__(self, message: str) -> None:
+        super().__init__()
+        self.message = message
+
+    def compose(self) -> ComposeResult:
+        with Container(id="confirm-box"):
+            yield Static(self.message, id="confirm-message")
+            with Horizontal(id="confirm-buttons"):
+                yield Button("Oui", id="yes", variant="primary")
+                yield Button("Non", id="no")
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        self.dismiss(event.button.id == "yes")
+
+    def action_yes(self) -> None:
+        self.dismiss(True)
+
+    def action_no(self) -> None:
+        self.dismiss(False)
+
+
+class MusicForgeApp(App[None]):
+    """Dashboard, bibliothèque, entrées et actions."""
+
+    TITLE = "Music Forge"
+    SUB_TITLE = "Bibliothèque musicale"
+    CSS = """
+    Screen { layout: vertical; }
+    #dashboard { padding: 1 2; height: 1fr; }
+    #albums-table, #inputs-table { height: 1fr; }
+    #log-view { height: 1fr; }
+    #confirm-box {
+        width: 60; height: auto; padding: 1 2;
+        border: thick $accent; background: $surface;
+        margin: 4 8;
+    }
+    #confirm-buttons { height: auto; align: right middle; }
+    #confirm-buttons Button { margin-left: 1; }
+    """
+    BINDINGS = [
+        ("r", "refresh", "Scanner"),
+        ("i", "import", "Importer"),
+        ("a", "archive", "Archiver"),
+        ("v", "verify", "Vérifier"),
+        ("q", "quit", "Quitter"),
+    ]
+
+    def __init__(self, app_dir: Path | None = None, auto_scan: bool = False) -> None:
+        super().__init__()
+        self.app_dir = app_dir or cli.get_app_dir()
+        self.database = library_db.db_path(self.app_dir)
+        self.settings: cli.Settings | None = None
+        self.auto_scan = auto_scan
+        self._busy = False
+        self._started = False
+        self._log_history: list[str] = []
+
+    def compose(self) -> ComposeResult:
+        yield Header(show_clock=True)
+        with TabbedContent(initial="dashboard"):
+            with TabPane("Tableau de bord", id="dashboard"):
+                yield Static(id="dashboard-text")
+            with TabPane("Bibliothèque", id="library"):
+                yield DataTable(id="albums-table", cursor_type="row", zebra_stripes=True)
+            with TabPane("Entrées", id="inputs"):
+                yield DataTable(id="inputs-table", cursor_type="row", zebra_stripes=True)
+            with TabPane("Journal", id="log"):
+                yield RichLog(id="log-view", wrap=True, highlight=False, markup=False)
+        yield Footer()
+
+    def on_mount(self) -> None:
+        self.query_one("#albums-table", DataTable).add_columns(
+            "Artiste", "Album", "Pistes", "Taille", "Archive"
+        )
+        self.query_one("#inputs-table", DataTable).add_columns(
+            "Chemin", "Type", "Taille", "Statut"
+        )
+        self.load_settings()
+        self.load_index()
+        if self.settings and (self.auto_scan or not self.database.is_file()):
+            self.scan_library()
+
+    def load_settings(self) -> None:
+        try:
+            self.settings = cli.load_settings(self.app_dir)
+        except cli.ConfigError as exc:
+            self.settings = None
+            self.log_line(f"[ERREUR] {exc}")
+        if self.settings is None:
+            self.log_line(
+                f"Aucune configuration : {cli.config_path(self.app_dir)}. "
+                f"Lancez « {cli.APP_SHORT} --configure »."
+            )
+
+    def load_index(self) -> None:
+        if not self.database.is_file():
+            self.update_dashboard(None)
+            return
+        try:
+            data = library_db.summary(self.database)
+            albums = library_db.list_albums(self.database)
+            inputs = library_db.list_inputs(self.database)
+        except Exception as exc:
+            self.log_line(f"[ERREUR] Index illisible : {exc}")
+            return
+        table = self.query_one("#albums-table", DataTable)
+        table.clear()
+        labels = {"present": "OK", "missing": "MANQUANTE", "stale": "OBSOLÈTE"}
+        for album in albums:
+            table.add_row(
+                album.artist,
+                album.album,
+                str(album.track_count),
+                cli.format_size(album.total_size),
+                labels.get(album.archive_status, album.archive_status),
+                key=str(album.id),
+            )
+        inputs_table = self.query_one("#inputs-table", DataTable)
+        inputs_table.clear()
+        for item in inputs:
+            inputs_table.add_row(
+                str(item.path),
+                item.kind,
+                cli.format_size(item.size),
+                item.status,
+                key=str(item.id),
+            )
+        self.update_dashboard(data, len(albums), len(inputs))
+
+    def update_dashboard(
+        self,
+        data: dict[str, int] | None,
+        albums: int = 0,
+        inputs: int = 0,
+    ) -> None:
+        dashboard = self.query_one("#dashboard-text", Static)
+        if data is None:
+            dashboard.update(
+                "\n".join(
+                    [
+                        "Aucun index SQLite.",
+                        "",
+                        "Appuyez sur « r » pour scanner la bibliothèque.",
+                        "",
+                        f"Base : {self.database}",
+                    ]
+                )
+            )
+            return
+        dashboard.update(
+            "\n".join(
+                [
+                    "Music Forge",
+                    "",
+                    f"  Albums             : {data.get('albums', albums)}",
+                    f"  Pistes             : {data.get('tracks', 0)}",
+                    f"  Archives présentes : {data.get('archives_present', 0)}",
+                    f"  Archives absentes  : {data.get('archives_missing', 0)}",
+                    f"  Archives obsolètes : {data.get('archives_stale', 0)}",
+                    f"  Entrées affichées  : {inputs}",
+                    f"  Entrées nouvelles  : {data.get('inputs_new', 0)}",
+                    "",
+                    f"  Base : {self.database}",
+                    "",
+                    "  r: scanner   i: importer   a: archiver   v: vérifier",
+                ]
+            )
+        )
+
+    def log_line(self, message: str) -> None:
+        self._log_history.append(message)
+        if len(self._log_history) > 2000:
+            del self._log_history[:1000]
+        self.query_one("#log-view", RichLog).write(message)
+
+    @work(thread=True, exclusive=True, group="scan")
+    def scan_library(self) -> None:
+        if self.settings is None:
+            self.call_from_thread(self.log_line, "Aucune configuration : scan impossible.")
+            return
+        self.call_from_thread(self.log_line, "Scan de la bibliothèque...")
+        try:
+            report = library_db.scan(
+                self.settings.music_dir,
+                self.settings.archive_dir,
+                self.settings.input_dir,
+                self.database,
+                progress=lambda message: self.call_from_thread(self.log_line, message),
+            )
+        except Exception as exc:
+            self.call_from_thread(self.log_line, f"[ERREUR] Scan : {exc}")
+            return
+        self.call_from_thread(
+            self.log_line,
+            (
+                f"Scan terminé : {report.albums} album(s), {report.tracks} piste(s), "
+                f"{report.archives_present} archive(s) OK, "
+                f"{report.archives_missing} manquante(s), {report.archives_stale} obsolète(s)."
+            ),
+        )
+        self.call_from_thread(self.load_index)
+
+    def action_refresh(self) -> None:
+        self.scan_library()
+
+    def action_import(self) -> None:
+        self.run_action("import", ["--keep-input"], "Import des entrées...")
+
+    def action_archive(self) -> None:
+        self.run_action("archive", ["--rebuild-archives"], "Reconstruction des archives...", confirm=True)
+
+    def action_verify(self) -> None:
+        self.run_action("verify", ["--verify-archives"], "Vérification bibliothèque/archives...")
+
+    def run_action(self, name: str, args: list[str], label: str, confirm: bool = False) -> None:
+        if self.settings is None:
+            self.notify("Aucune configuration. Lancez music-forge --configure.", severity="error")
+            return
+        if self._busy:
+            self.notify("Une action est déjà en cours.", severity="warning")
+            return
+        self._busy = True
+        self.run_worker(
+            self._run_action(name, args, label, confirm),
+            name=name,
+            exclusive=True,
+            group="actions",
+        )
+
+    async def _run_action(self, name: str, args: list[str], label: str, confirm: bool) -> None:
+        try:
+            if confirm:
+                accepted = await self.push_screen_wait(
+                    ConfirmScreen(f"{label}\n\nConfirmer ?")
+                )
+                if not accepted:
+                    self.log_line("Action annulée.")
+                    return
+            self.log_line(label)
+            command = self._cli_command(args)
+            self.log_line(f"$ {' '.join(command)}")
+            process = await asyncio.create_subprocess_exec(
+                *command,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.STDOUT,
+                env=os.environ.copy(),
+            )
+            if process.stdout is not None:
+                async for raw in process.stdout:
+                    line = raw.decode("utf-8", "replace").rstrip()
+                    if line:
+                        self.log_line(line)
+            code = await process.wait()
+            self.log_line(f"Terminé (code {code}).")
+            if code == 0:
+                self.scan_library()
+            self.load_index()
+        except Exception as exc:
+            self.log_line(f"[ERREUR] {exc}")
+        finally:
+            self._busy = False
+
+    def _cli_command(self, args: list[str]) -> list[str]:
+        if getattr(sys, "frozen", False):
+            return [sys.executable, *args]
+        return [sys.executable, "-m", "music_forge", *args]
+
+
+def run_tui(app_dir: Path | None = None, auto_scan: bool = False) -> int:
+    """Lance l'interface texte et retourne un code de sortie."""
+    app = MusicForgeApp(app_dir=app_dir, auto_scan=auto_scan)
+    app.run()
+    return 0

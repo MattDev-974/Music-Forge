@@ -13,6 +13,9 @@ the project. It is an inventory, not a replacement for the full license texts.
 | Mutagen | Reading and writing audio metadata/tags | GPL-2.0-or-later | https://mutagen.readthedocs.io/ |
 | Python (3.10+) | Language runtime | PSF-2.0 | https://www.python.org/ |
 | Tcl/Tk (via tkinter) | Optional folder picker | BSD-style | https://www.tcl.tk/ |
+| Textual | Terminal UI (`--ui`) | MIT | https://textual.textualize.io/ |
+| Rich | Terminal rendering (Textual dependency) | MIT | https://rich.readthedocs.io/ |
+| SQLite | Local library index | Public domain | https://sqlite.org/ |
 
 ## External tools (not bundled)
 

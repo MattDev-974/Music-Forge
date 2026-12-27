@@ -116,6 +116,7 @@ class Options:
     alac_to_flac: bool = False
     keep_staging: bool = False
     verbose: bool = False
+    cover_policy: str = "majority"
 
 
 @dataclass
@@ -530,6 +531,31 @@ def read_track(path: Path) -> Track:
     )
 
 
+DISC_DIR_RE = re.compile(r"^(?:cd|disc|disque)\s*[0-9]+$", re.I)
+
+
+def _album_dir_for(source: Path) -> Path:
+    parent = source.parent
+    return parent.parent if DISC_DIR_RE.match(parent.name) else parent
+
+
+def apply_folder_fallback(tracks: list[Track], source_root: Path) -> None:
+    """Complète ALBUM / ALBUMARTIST manquants à partir de l'arborescence."""
+    for track in tracks:
+        album_dir = _album_dir_for(track.source)
+        if not track.album:
+            track.album = album_dir.name if album_dir != source_root else source_root.name
+            track.warnings.append("ALBUM déduit du dossier")
+        if not track.album_artist:
+            if album_dir != source_root:
+                track.album_artist = album_dir.parent.name
+            elif source_root.parent.name:
+                track.album_artist = source_root.parent.name
+            else:
+                track.album_artist = album_dir.name
+            track.warnings.append("ALBUMARTIST déduit du dossier")
+
+
 def analyze_albums(
     tracks: list[Track], source_root: Path, layout: Layout
 ) -> tuple[list[Album], list[str]]:
@@ -750,7 +776,33 @@ def extra_image_name(image: Path, used: set[str], index: int) -> str:
     return name
 
 
-def attach_assets(album: Album) -> None:
+def choose_embedded_cover(pictures: list, policy: str = "majority"):
+    """Choisit une pochette intégrée selon la politique demandée."""
+    pictures = [picture for picture in pictures if picture is not None]
+    if not pictures or policy == "none":
+        return None
+    if policy == "first":
+        return pictures[0]
+    if policy == "largest":
+        return max(pictures, key=lambda picture: len(getattr(picture, "data", b"") or b""))
+    counts: Counter[str] = Counter()
+    first: dict[str, object] = {}
+    for picture in pictures:
+        data = bytes(getattr(picture, "data", b"") or b"")
+        digest = hashlib.sha256(data).hexdigest()
+        counts[digest] += 1
+        first.setdefault(digest, picture)
+    digest = max(
+        counts,
+        key=lambda item: (
+            counts[item],
+            len(bytes(getattr(first[item], "data", b"") or b"")),
+        ),
+    )
+    return first[digest]
+
+
+def attach_assets(album: Album, cover_policy: str = "majority") -> None:
     images = unique_images(album)
     cover, cover_name, cover_digest = pick_cover(images)
     used: set[str] = set()
@@ -773,18 +825,20 @@ def attach_assets(album: Album) -> None:
         for image, _digest in images:
             name = extra_image_name(image, used, len(used) + 1)
             album.images.append((image, album.dest_dir / name))
+        pictures = []
         for track in album.tracks:
             try:
                 picture = core.extract_cover(track.source)
             except Exception:
                 picture = None
-            if picture is None:
-                continue
+            if picture is not None:
+                pictures.append(picture)
+        picture = choose_embedded_cover(pictures, cover_policy)
+        if picture is not None:
             extension = ".png" if "png" in (picture.mime or "").lower() else ".jpg"
             album.cover_dest = album.dest_dir / ("cover" + extension)
             album.embedded_cover = picture
             album.cover_copy = True
-            break
 
     by_stem = {nfc(track.source.stem.casefold()): track for track in album.tracks}
     album.lyrics = []
@@ -867,7 +921,7 @@ def plan_tracks(albums: list[Album], layout: Layout, staging_work: Path, options
             track.dest = target_dir / safe_filename(track.track, track.title, out_ext)
             track.work = staging_work / track.dest.relative_to(layout.music)
         album.tracks.sort(key=lambda item: (item.disc, item.track))
-        attach_assets(album)
+        attach_assets(album, options.cover_policy)
 
 
 def work_for(destination: Path, staging_work: Path, layout: Layout) -> Path:
@@ -1841,6 +1895,7 @@ def process_zip(path: Path, layout: Layout, options: Options) -> Outcome:
         tracks = [read_track(item) for item in walk_files(extract_dir) if item.suffix.lower() in AUDIO_EXTS]
         if not tracks:
             raise ImportFailure(EXIT_GENERAL, "Aucun fichier audio détecté dans le ZIP")
+        apply_folder_fallback(tracks, extract_dir)
         import_tracks(tracks, extract_dir, layout, options, staging, outcome, tx)
         outcome.code = EXIT_OK
     except ImportFailure as exc:
@@ -1876,6 +1931,8 @@ def process_direct(path: Path, layout: Layout, options: Options) -> Outcome:
         outcome.staging = staging
         source_root = path if path.is_dir() else path.parent
         tracks = discover_tracks(source_root) if path.is_dir() else [read_track(path)]
+        if path.is_dir():
+            apply_folder_fallback(tracks, source_root)
         print_step(2, 7, "Préparation", "OK")
         import_tracks(
             tracks, source_root, layout, options, staging, outcome, tx,
@@ -1897,6 +1954,46 @@ def process_direct(path: Path, layout: Layout, options: Options) -> Outcome:
         outcome_summary(outcome, layout)
     else:
         print_error_block(path, outcome.errors, outcome.report_path, outcome.decision)
+    return outcome
+
+
+def process_direct_group(paths: list[Path], layout: Layout, options: Options) -> Outcome:
+    """Traite plusieurs fichiers audio isolés comme un seul lot d'albums."""
+    if not paths:
+        raise ValueError("lot audio vide")
+    source_root = paths[0].parent
+    outcome = Outcome(input_path=source_root, kind="folder",
+                      started=dt.datetime.now().astimezone().isoformat(timespec="seconds"))
+    tx = Transaction()
+    staging: Path | None = None
+    try:
+        print_box("IMPORT MUSICAL", [
+            f"Source : {source_root.name}",
+            f"Type   : {len(paths)} fichier(s) audio",
+        ])
+        print_step(1, 7, "Vérification de la source", "OK")
+        staging = make_staging(layout, f"lot-{source_root.name}")
+        outcome.staging = staging
+        tracks = [read_track(path) for path in paths]
+        apply_folder_fallback(tracks, source_root)
+        print_step(2, 7, "Préparation", "OK")
+        import_tracks(tracks, source_root, layout, options, staging, outcome, tx, assets=[])
+        outcome.code = EXIT_OK
+    except ImportFailure as exc:
+        outcome.code = exc.code
+        outcome.errors.append(exc.message)
+    except Exception as exc:
+        outcome.code = EXIT_GENERAL
+        outcome.errors.append(f"Erreur inattendue : {exc}")
+    finally:
+        if not outcome.success:
+            restore_archives(tx.archives)
+            rollback_installed(tx.installed, tx.created_dirs)
+        finalize_input(outcome, tx, source_root, "folder", layout, options, staging)
+    if outcome.success:
+        outcome_summary(outcome, layout)
+    else:
+        print_error_block(source_root, outcome.errors, outcome.report_path, outcome.decision)
     return outcome
 
 
@@ -2067,6 +2164,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                         help="convertit l'ALAC en FLAC au lieu de le copier")
     parser.add_argument("--keep-staging", action="store_true",
                         help="conserve .staging en cas d'erreur")
+    parser.add_argument("--cover-policy", choices=("majority", "first", "largest", "none"),
+                        default="majority", help="choix de la pochette intégrée")
     parser.add_argument("--verbose", action="store_true")
     return parser.parse_args(argv)
 
@@ -2082,6 +2181,7 @@ def main(argv: list[str] | None = None) -> int:
         alac_to_flac=args.alac_to_flac,
         keep_staging=args.keep_staging,
         verbose=args.verbose,
+        cover_policy=args.cover_policy,
     )
     if args.rebuild_archives and args.verify_archives:
         print("❌ --rebuild-archives et --verify-archives sont incompatibles.")

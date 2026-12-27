@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -86,3 +87,25 @@ def test_save_settings_roundtrip_keep_tags(tmp_path: Path) -> None:
     loaded = cli.load_settings(tmp_path)
     assert loaded is not None
     assert loaded.keep_tags == ("title", "comment")
+
+
+def test_group_audio_inputs_by_album(monkeypatch: pytest.MonkeyPatch) -> None:
+    paths = [
+        Path("/input/01 - A.flac"),
+        Path("/input/02 - B.flac"),
+        Path("/input/03 - C.flac"),
+        Path("/input/04 - D.flac"),
+    ]
+    tracks = {
+        paths[0]: SimpleNamespace(album="Album A", album_artist="Artiste", artist="Artiste"),
+        paths[1]: SimpleNamespace(album="Album A", album_artist="Artiste", artist="Artiste"),
+        paths[2]: SimpleNamespace(album="Album B", album_artist="Autre", artist="Autre"),
+        paths[3]: SimpleNamespace(album="", album_artist="", artist=""),
+    }
+    monkeypatch.setattr(cli.engine, "read_track", lambda path: tracks[path])
+
+    groups = cli.group_audio_inputs(paths)
+
+    assert groups[0] == [paths[0], paths[1]]
+    assert groups[1] == [paths[2]]
+    assert groups[2] == [paths[3]]

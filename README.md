@@ -1,6 +1,7 @@
 # Music Forge
 
-**Music Forge** transforme automatiquement des ZIP musicaux bruts en :
+**Music Forge** transforme automatiquement des ZIP, dossiers ou fichiers audio
+bruts en :
 
 1. une bibliothèque décompressée et rangée pour un serveur musical
    (compatible Navidrome, Jellyfin, Plex, etc.) ;
@@ -82,7 +83,7 @@ git clone https://github.com/MattDev-974/Music-Forge.git
 cd Music-Forge
 python3 -m venv .venv
 . .venv/bin/activate
-pip install -e .
+pip install -e '.[tui]'
 music-forge --help
 ```
 
@@ -90,14 +91,19 @@ music-forge --help
 
 ```bash
 music-forge                    # traitement normal
+music-forge --ui               # interface texte interactive
 music-forge --dry-run          # simulation, aucune modification
 music-forge --configure        # modifier les trois dossiers
 music-forge --show-config      # afficher la configuration
+music-forge --scan-library     # mettre à jour l'index SQLite
+music-forge --list-albums      # lister les albums indexés
+music-forge --status           # résumé de la bibliothèque
 music-forge --keep-input       # conserver sans demander quoi faire
 music-forge --delete-input     # supprimer après réussite, sans demander
 music-forge --quarantine-errors
 music-forge --rebuild-archives
 music-forge --verify-archives
+music-forge --cover-policy majority|first|largest|none
 music-forge --version
 music-forge --help
 ```
@@ -139,6 +145,44 @@ Le choix `[3]` conserve les ZIP dans `Input/` et les inscrit dans
 `config/processed_zips.tsv`.
 
 En cas d'échec, le ZIP d'entrée n'est jamais déplacé ni supprimé.
+
+### Sources non-ZIP
+
+L’entrée peut contenir :
+
+- des fichiers `.zip` ;
+- un dossier d’album ;
+- un dossier contenant plusieurs albums ;
+- des fichiers audio isolés.
+
+Les albums sont regroupés par tags. Si `ALBUM` ou `ALBUMARTIST` manque, Music
+Forge déduit les valeurs depuis l’arborescence (`Artiste/Album`, `CD1`, etc.).
+
+Si aucun `cover.png` n’est présent, les pochettes intégrées des pistes sont
+comparées par empreinte : la pochette majoritaire est utilisée. En cas d’égalité,
+la plus grande gagne. Politique modifiable avec `--cover-policy`.
+
+### Interface texte
+
+```bash
+music-forge --ui
+```
+
+La TUI permet de :
+
+- scanner la bibliothèque ;
+- consulter les albums et les entrées ;
+- importer les nouvelles entrées ;
+- reconstruire les archives ;
+- vérifier bibliothèque et archives ;
+- suivre l’avancement dans le journal.
+
+### Index de bibliothèque
+
+`music-forge --scan-library` construit un index SQLite reconstructible dans
+`library.db` (albums, pistes, archives, entrées). `--list-albums` et `--status`
+affichent son contenu. `--scan-library --deep` vérifie le contenu réel des
+archives.
 
 ## Organisation produite
 
@@ -196,6 +240,7 @@ Utilisez les noms de tags Vorbis/FLAC (`title`, `artist`, `albumartist`,
 
 ```text
 config/settings.toml     configuration locale (ignorée par Git)
+library.db               index SQLite reconstructible (ignoré par Git)
 temp/                    traitements temporaires
 logs/                    rapports (ignorés par Git)
 quarantine/              ZIP en erreur (input/, reports/, recovery/)
@@ -208,6 +253,7 @@ uv sync --extra dev
 uv run ruff check .
 uv run pytest
 uv run music-forge --help
+uv run music-forge --ui
 ```
 
 Construction d'un exécutable Linux :
