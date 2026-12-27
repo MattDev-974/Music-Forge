@@ -11,6 +11,7 @@ the project. It is an inventory, not a replacement for the full license texts.
 | Component | Role | License | Project |
 | --- | --- | --- | --- |
 | Mutagen | Reading and writing audio metadata/tags | GPL-2.0-or-later | https://mutagen.readthedocs.io/ |
+| tomli | TOML parsing fallback on Python 3.10 | MIT | https://github.com/hukkin/tomli |
 | Python (3.10+) | Language runtime | PSF-2.0 | https://www.python.org/ |
 | Tcl/Tk (via tkinter) | Optional folder picker | BSD-style | https://www.tcl.tk/ |
 | Textual | Terminal UI (`--ui`) | MIT | https://textual.textualize.io/ |

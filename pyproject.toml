@@ -24,7 +24,10 @@ classifiers = [
     "Programming Language :: Python :: 3.14",
     "Topic :: Multimedia :: Sound/Audio",
 ]
-dependencies = ["mutagen>=1.47,<2"]
+dependencies = [
+    "mutagen>=1.47,<2",
+    "tomli>=2.0; python_version < '3.11'",
+]
 dynamic = ["version"]
 
 [project.optional-dependencies]
