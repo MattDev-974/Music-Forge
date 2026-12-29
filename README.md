@@ -66,6 +66,36 @@ cd MusicForge
 
 FFmpeg reste nécessaire et n'est pas inclus dans l'archive.
 
+### Distribution serveur autonome
+
+Pour un serveur Linux sans Docker, téléchargez l'archive serveur :
+
+- `MusicForge-server-linux-x86_64.tar.gz`
+- `MusicForge-server-linux-arm64.tar.gz`
+
+```bash
+sha256sum -c MusicForge-server-linux-arm64.tar.gz.sha256
+tar xzf MusicForge-server-linux-arm64.tar.gz
+cd MusicForge-server
+cp config/settings.worker.example.toml config/settings.toml
+./MusicForge --watch
+```
+
+Elle contient en plus `README-server.md`, la config worker exemple, le script
+WebDAV et un exemple systemd. Guide détaillé :
+[`docs/SERVER.md`](docs/SERVER.md).
+
+### Récapitulatif des versions
+
+| Version | Public | Mode |
+|---|---|---|
+| `MusicForge-linux-x86_64.tar.gz` | PC/serveur x86_64 | local + TUI + `--watch` |
+| `MusicForge-linux-arm64.tar.gz` | Raspberry/serveur ARM64 | local + TUI + `--watch` |
+| `MusicForge-server-linux-x86_64.tar.gz` | serveur x86_64 | worker + doc serveur |
+| `MusicForge-server-linux-arm64.tar.gz` | Raspberry/serveur ARM64 | worker + doc serveur |
+| `ghcr.io/mattdev-974/music-forge-server` | Docker amd64/arm64 | worker serveur |
+| `pip install 'music-forge[tui]'` | Python | local + TUI |
+
 ### Depuis les sources (recommandé pour le développement)
 
 Avec [uv](https://docs.astral.sh/uv/) :
@@ -238,7 +268,8 @@ explicite.
 Pour un serveur toujours allumé (Raspberry Pi + NAS NFS) avec dépôt WebDAV
 depuis le téléphone et traitement automatique de l’Inbox :
 
-- guide : [`docker/music-forge-worker/README.md`](docker/music-forge-worker/README.md)
+- guide Docker : [`docker/music-forge-worker/README.md`](docker/music-forge-worker/README.md)
+- guide dossier autonome : [`docs/SERVER.md`](docs/SERVER.md)
 - pile Compose : [`docker/compose.server.example.yml`](docker/compose.server.example.yml)
 - image Docker multi-arch : `ghcr.io/mattdev-974/music-forge-server`
 - dossier autonome Linux `x86_64` et `arm64` dans les Releases.

@@ -1,0 +1,17 @@
+[Unit]
+Description=Music Forge worker
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=musicforge
+Group=musicforge
+WorkingDirectory=/opt/music-forge
+Environment=MUSIC_FORGE_APP_DIR=/opt/music-forge
+ExecStart=/opt/music-forge/MusicForge --watch
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

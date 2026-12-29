@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.5.2
+
+- Distribution serveur autonome `MusicForge-server-linux-x86_64` et `arm64`.
+- Guide serveur `docs/SERVER.md`, config worker et exemple systemd.
+- README : récapitulatif des versions et des formats de distribution.
+
 ## 1.5.1
 
 - Verrou distant partagé entre le PC et le worker via le conteneur `music-sync`.
