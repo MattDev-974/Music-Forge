@@ -38,7 +38,28 @@ Sous-dossiers montés par le Compose :
 - `/srv/music/Archive`
 - `/srv/music/.music-forge`
 
-## 2. Raspberry Pi
+## 2. Image Docker publiée
+
+Une image multi-arch `amd64` / `arm64` est publiée à chaque release :
+
+```bash
+docker pull ghcr.io/mattdev-974/music-forge-server:1.5.1
+```
+
+Dans `compose.server.example.yml`, vous pouvez remplacer le `build` du worker
+par :
+
+```yaml
+image: ghcr.io/mattdev-974/music-forge-server:1.5.1
+```
+
+Si le paquet GHCR est privé, connectez-vous d’abord :
+
+```bash
+echo "$GH_TOKEN" | docker login ghcr.io -u MattDev-974 --password-stdin
+```
+
+## 3. Raspberry Pi
 
 ```bash
 cd /opt/music-forge
@@ -70,7 +91,7 @@ docker compose -f compose.server.example.yml up -d --build
 Le worker tourne en `--watch` sur `/srv/music/Inbox`. Les fichiers traités sont
 déplacés dans `/srv/music/Inbox/Traites` (ou `Traites/Erreurs`).
 
-## 3. Téléphone
+## 4. Téléphone
 
 WebDAV : `http://IP_DU_RASPBERRY:8080`
 - utilisateur : `WEBDAV_USER`
@@ -82,7 +103,7 @@ Android : application compatible WebDAV (Solid Explorer, Material Files, etc.).
 Le port 8080 doit être réservé au LAN/VPN. Pour HTTPS, utiliser un reverse proxy
 ou Tailscale.
 
-## 4. PC
+## 5. PC
 
 Configurer `[remote]` vers le conteneur `music-sync` :
 
@@ -111,7 +132,7 @@ music-forge --sync
 - `--sync` : bidirectionnel, conflits demandés/ignorés.
 - Les suppressions ne sont pas propagées par défaut.
 
-## 5. Notes
+## 6. Notes
 
 - La base `library.db` du worker est sur `/srv/music/.music-forge`.
 - Le scan Navidrome utilise l’API Subsonic ; le compte doit être admin.
