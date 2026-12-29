@@ -36,6 +36,8 @@ jobs:
           docker run --rm --platform linux/arm64 \
             -v "$PWD":/work -w /work python:3.13-slim bash -c '
               set -e
+              apt-get update
+              apt-get install -y --no-install-recommends binutils
               pip install --no-cache-dir . pyinstaller
               pyinstaller --noconfirm --clean --onedir --name MusicForge \
                 --paths src --collect-all mutagen --collect-all textual \
