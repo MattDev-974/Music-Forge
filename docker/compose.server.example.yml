@@ -7,8 +7,11 @@
 #   APP_GID=1000
 #   WEBDAV_USER=music
 #   WEBDAV_PASS=change-me
+#   NAVIDROME_URL=http://192.168.1.50:4533   # IP du Raspberry
+#   NAVIDROME_USER=admin
 #
-# Navidrome doit être joignable sous le nom "navidrome" sur le même réseau Docker.
+# Si Navidrome et ce compose partagent le même réseau Docker, vous pouvez
+# utiliser NAVIDROME_URL=http://navidrome:4533.
 
 services:
   music-sync:
@@ -27,8 +30,8 @@ services:
       - "./music-sync/host_keys:/host_keys"
       - "./music-sync/authorized_keys:/config/authorized_keys:ro"
     environment:
-      NAVIDROME_URL: "http://navidrome:4533"
-      NAVIDROME_USER: "admin"
+      NAVIDROME_URL: "${NAVIDROME_URL:-http://navidrome:4533}"
+      NAVIDROME_USER: "${NAVIDROME_USER:-admin}"
       NAVIDROME_PASSWORD_FILE: "/run/secrets/navidrome_password"
     secrets:
       - navidrome_password

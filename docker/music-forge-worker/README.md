@@ -79,9 +79,12 @@ APP_UID=1000
 APP_GID=1000
 WEBDAV_USER=music
 WEBDAV_PASS=mot-de-passe-webdav
+NAVIDROME_URL=http://192.168.1.50:4533
+NAVIDROME_USER=admin
 ```
 
-Adapter `config/settings.toml` si l’URL Navidrome change, puis :
+Adapter `config/settings.toml` si l’URL Navidrome change (mettre la même URL
+`http://IP_DU_RASPBERRY:4533`), puis :
 
 ```bash
 cd docker

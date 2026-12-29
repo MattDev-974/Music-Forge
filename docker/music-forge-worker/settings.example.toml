@@ -21,7 +21,8 @@ keep = [
 ]
 
 [navidrome]
-url = "http://navidrome:4533"
+# Mettre l'IP du Raspberry si Navidrome n'est pas sur le même réseau Docker.
+url = "http://192.168.1.50:4533"
 user = "admin"
 password_file = "/run/secrets/navidrome_password"
 client = "music-forge"
