@@ -14,6 +14,7 @@ services:
     volumes:
       # Même dossier hôte que le volume /music de Navidrome.
       - "${MUSIC_PATH:-/srv/navidrome/music}:/music"
+      - "${ARCHIVE_PATH:-/srv/navidrome/archive}:/archive"
       - "./music-sync/host_keys:/host_keys"
       - "./music-sync/authorized_keys:/config/authorized_keys:ro"
     environment:

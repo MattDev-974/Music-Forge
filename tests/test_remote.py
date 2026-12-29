@@ -3,10 +3,13 @@ from __future__ import annotations
 from pathlib import Path
 
 from music_forge.remote import (
+    RemoteInventory,
     RemoteSettings,
     delete_album_command,
+    remote_archive_scan_command,
     remote_scan_command,
-    rsync_command,
+    rsync_pull,
+    rsync_push,
     scan_command,
     ssh_base,
 )
@@ -17,6 +20,7 @@ def make_remote(**kwargs) -> RemoteSettings:
         "host": "monserveur",
         "user": "sync",
         "path": "/music",
+        "archive_path": "/archive",
         "port": 2222,
         "ssh_key": "~/.ssh/music-forge-sync",
     }
@@ -33,22 +37,28 @@ def test_ssh_base_uses_key_and_port() -> None:
     assert str(Path("~/.ssh/music-forge-sync").expanduser()) in command
 
 
-def test_rsync_command() -> None:
+def test_rsync_push_and_pull(tmp_path: Path) -> None:
     remote = make_remote()
-    command = rsync_command(
+    local_album = tmp_path / "music" / "Artiste" / "Album"
+    local_album.mkdir(parents=True)
+    push = rsync_push(
         remote,
-        Path("/local/music"),
-        destination="sync@monserveur:/music/Artiste/Album/",
+        local_album,
+        "/music/Artiste/Album",
         dry_run=True,
         delete=True,
         bwlimit="10M",
     )
-    assert command[0] == "rsync"
-    assert "--dry-run" in command
-    assert "--delete" in command
-    assert "--bwlimit" in command
-    assert "10M" in command
-    assert command[-1] == "sync@monserveur:/music/Artiste/Album/"
+    assert push[0] == "rsync"
+    assert "--dry-run" in push
+    assert "--delete" in push
+    assert "--bwlimit" in push
+    assert "10M" in push
+    assert push[-1] == "sync@monserveur:/music/Artiste/Album/"
+
+    pull = rsync_pull(remote, "/music/Artiste/Album", local_album)
+    assert pull[-2] == "sync@monserveur:/music/Artiste/Album/"
+    assert pull[-1].endswith("/music/Artiste/Album/")
 
 
 def test_scan_commands() -> None:
@@ -59,6 +69,14 @@ def test_scan_commands() -> None:
     assert scan_command(make_remote(scan_mode="none")) is None
     listing = remote_scan_command(remote)
     assert listing[-1].startswith("find /music")
+    archive_listing = remote_archive_scan_command(remote)
+    assert archive_listing[-1].startswith("find /archive")
+
+
+def test_inventory_dataclass() -> None:
+    inventory = RemoteInventory(albums=["Artiste/Album"], archives=["Artiste - Album.zip"])
+    assert inventory.albums == ["Artiste/Album"]
+    assert inventory.archives == ["Artiste - Album.zip"]
 
 
 def test_delete_album_command_is_safe() -> None:
@@ -68,3 +86,87 @@ def test_delete_album_command_is_safe() -> None:
     import base64
 
     assert base64.b64decode(encoded).decode() == "Artiste/Album"
+
+
+def test_sync_bidirectional_pushes_and_pulls(tmp_path: Path, monkeypatch) -> None:
+    import music_forge.remote as remote_mod
+    from music_forge.library import db as library_db
+
+    music = tmp_path / "music"
+    archive = tmp_path / "archive"
+    inputs = tmp_path / "input"
+    for directory in (music, archive, inputs):
+        directory.mkdir()
+    local_album = music / "Artiste" / "LocalAlbum"
+    local_album.mkdir(parents=True)
+    (local_album / "01 - Local.flac").write_bytes(b"")
+    (archive / "LocalAlbum.zip").write_bytes(b"zip")
+    database = tmp_path / "library.db"
+    library_db.scan(music, archive, inputs, database)
+
+    remote = make_remote(scan_mode="none")
+    inventory = RemoteInventory(
+        albums=["Artiste/RemoteAlbum"],
+        archives=["RemoteAlbum.zip"],
+    )
+    calls: list[list[str]] = []
+
+    def fake_run(command: list[str], dry_run: bool = False) -> int:
+        calls.append(command)
+        return 0
+
+    monkeypatch.setattr(remote_mod.shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(remote_mod, "_run", fake_run)
+    monkeypatch.setattr(remote_mod, "rsync_differs", lambda *args, **kwargs: False)
+
+    code = remote_mod.sync_bidirectional(
+        music,
+        archive,
+        remote,
+        inventory,
+        database,
+        mode="sync",
+        conflict="skip",
+    )
+
+    assert code == 0
+    assert any("LocalAlbum" in " ".join(cmd) and cmd[0] == "rsync" for cmd in calls)
+    assert any("RemoteAlbum" in " ".join(cmd) and cmd[0] == "rsync" for cmd in calls)
+    assert any("LocalAlbum.zip" in " ".join(cmd) for cmd in calls)
+    assert any("RemoteAlbum.zip" in " ".join(cmd) for cmd in calls)
+
+
+def test_sync_conflict_skip_does_nothing(tmp_path: Path, monkeypatch) -> None:
+    import music_forge.remote as remote_mod
+    from music_forge.library import db as library_db
+
+    music = tmp_path / "music"
+    archive = tmp_path / "archive"
+    inputs = tmp_path / "input"
+    for directory in (music, archive, inputs):
+        directory.mkdir()
+    album = music / "Artiste" / "Album"
+    album.mkdir(parents=True)
+    (album / "01 - Titre.flac").write_bytes(b"")
+    database = tmp_path / "library.db"
+    library_db.scan(music, archive, inputs, database)
+    remote = make_remote(scan_mode="none")
+    inventory = RemoteInventory(albums=["Artiste/Album"], archives=[])
+    calls: list[list[str]] = []
+
+    monkeypatch.setattr(remote_mod.shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(remote_mod, "_run", lambda command, dry_run=False: calls.append(command) or 0)
+    monkeypatch.setattr(remote_mod, "rsync_differs", lambda *args, **kwargs: True)
+
+    code = remote_mod.sync_bidirectional(
+        music,
+        archive,
+        remote,
+        inventory,
+        database,
+        mode="sync",
+        conflict="skip",
+    )
+
+    assert code == 0
+    assert calls == []

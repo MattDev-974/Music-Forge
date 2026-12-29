@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.5.0
+
+- Synchronisation bidirectionnelle PC ↔ serveur pour les albums et les archives :
+  `--push`, `--pull`, `--sync`, `--conflict`.
+- Mode worker `--watch` / `--watch-once` : surveillance de l'Inbox, déplacement
+  vers `Traites`, scan Navidrome via l'API Subsonic, verrou partagé.
+- Configuration `[navidrome]` pour le scan API.
+- Image Docker `ghcr.io/mattdev-974/music-forge-server` multi-arch
+  `amd64` / `arm64`, avec FFmpeg.
+- Pile serveur Compose : worker + WebDAV (rclone) + SSH/rsync (`music-sync`).
+- Téléphone : dépôt WebDAV dans `/Inbox`, sans SMB.
+- Dossiers autonomes Linux `x86_64` et `arm64` dans les Releases.
+- TUI : `U` push, `l` pull, `s` sync bidirectionnelle.
+
 ## 1.4.0
 
 - Conteneur Docker `music-sync` (Alpine + OpenSSH + rsync) avec volume musique

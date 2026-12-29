@@ -67,7 +67,9 @@ class MusicForgeApp(App[None]):
         ("r", "refresh", "Scanner"),
         ("i", "import", "Importer"),
         ("u", "sync", "Envoyer l'album"),
-        ("U", "sync_all", "Envoyer les manquants"),
+        ("U", "sync_all", "Envoyer tout"),
+        ("l", "pull_all", "Récupérer tout"),
+        ("s", "sync_both", "Synchroniser"),
         ("y", "remote_refresh", "Scanner le distant"),
         ("d", "delete_remote", "Supprimer du distant"),
         ("a", "archive", "Archiver l'album"),
@@ -312,9 +314,31 @@ class MusicForgeApp(App[None]):
             return
         delete = bool(self.settings.remote and self.settings.remote.delete)
         self._start_action(
+            "push",
+            ["--push", "--yes"],
+            "Envoyer tous les albums/archives locaux",
+            confirm=delete,
+        )
+
+    def action_pull_all(self) -> None:
+        if not self._requires_remote():
+            return
+        delete = bool(self.settings.remote and self.settings.remote.delete)
+        self._start_action(
+            "pull",
+            ["--pull", "--yes"],
+            "Récupérer les albums/archives distants",
+            confirm=delete,
+        )
+
+    def action_sync_both(self) -> None:
+        if not self._requires_remote():
+            return
+        delete = bool(self.settings.remote and self.settings.remote.delete)
+        self._start_action(
             "sync",
-            ["--sync", "--yes"],
-            "Envoyer les albums manquants/obsolètes",
+            ["--sync", "--conflict", "skip", "--yes"],
+            "Synchronisation bidirectionnelle",
             confirm=delete,
         )
 
@@ -324,19 +348,20 @@ class MusicForgeApp(App[None]):
             self.call_from_thread(self.log_line, "Aucune configuration [remote].")
             return
         self.call_from_thread(self.log_line, "Scan de la bibliothèque distante...")
-        paths = run_remote_scan(self.settings.remote)
-        if paths is None:
+        inventory = run_remote_scan(self.settings.remote)
+        if inventory is None:
             self.call_from_thread(self.log_line, "[ERREUR] Scan distant échoué.")
             return
         try:
-            counts = library_db.update_remote_scan(self.database, paths)
+            counts = library_db.update_remote_scan(self.database, inventory.albums)
         except Exception as exc:
             self.call_from_thread(self.log_line, f"[ERREUR] Index distant : {exc}")
             return
         self.call_from_thread(
             self.log_line,
             (
-                f"Scan distant terminé : {len(paths)} album(s), "
+                f"Scan distant terminé : {len(inventory.albums)} album(s), "
+                f"{len(inventory.archives)} archive(s), "
                 f"à jour={counts.get('present', 0)}, "
                 f"absents={counts.get('absent', 0)}, "
                 f"obsolètes={counts.get('obsolete', 0)}."

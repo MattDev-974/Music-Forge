@@ -33,7 +33,8 @@ Ajoutez le service `music-sync` au compose qui contient déjà Navidrome, puis :
 
 ```bash
 SYNC_UID=1000 SYNC_GID=1000 MUSIC_PATH=/srv/navidrome/music \
-NAVIDROME_USER=admin docker compose up -d --build music-sync
+ARCHIVE_PATH=/srv/navidrome/archive NAVIDROME_USER=admin \
+docker compose up -d --build music-sync
 ```
 
 Le conteneur écoute sur `2222`. Publiez ce port uniquement sur le LAN ou via
@@ -67,6 +68,7 @@ host = "monserveur"
 user = "sync"
 port = 2222
 path = "/music"
+archive_path = "/archive"
 ssh_key = "~/.ssh/music-forge-sync"
 delete = false
 scan_mode = "container"

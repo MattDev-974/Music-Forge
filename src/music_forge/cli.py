@@ -26,7 +26,17 @@ from . import __version__ as APP_VERSION
 from . import importer as engine
 from .library import db as library_db
 from .media import TAGS_A_CONSERVER as DEFAULT_KEEP_TAGS
-from .remote import SCAN_MODES, RemoteSettings, delete_album, run_remote_scan, sync_albums
+from .navidrome import NavidromeSettings
+from .remote import (
+    CONFLICT_MODES,
+    SCAN_MODES,
+    RemoteSettings,
+    delete_album,
+    remote_lock_active,
+    run_remote_scan,
+    sync_albums,
+    sync_bidirectional,
+)
 
 APP_NAME = "Music Forge"
 APP_SHORT = "MusicForge"
@@ -44,6 +54,7 @@ class Settings:
     archive_dir: Path
     keep_tags: tuple[str, ...] = DEFAULT_KEEP_TAGS
     remote: RemoteSettings | None = None
+    navidrome: NavidromeSettings | None = None
 
 
 def get_version() -> str:
@@ -132,12 +143,15 @@ def load_settings(app_dir: Path) -> Settings | None:
             host = remote_data.get("host")
             user = remote_data.get("user")
             path = remote_data.get("path", "/music")
+            archive_path = remote_data.get("archive_path", "/archive")
             if not isinstance(host, str) or not host.strip():
                 raise ConfigError("Le champ « host » de [remote] est absent.")
             if not isinstance(user, str) or not user.strip():
                 raise ConfigError("Le champ « user » de [remote] est absent.")
             if not isinstance(path, str) or not path.strip():
                 raise ConfigError("Le champ « path » de [remote] est absent.")
+            if not isinstance(archive_path, str) or not archive_path.strip():
+                raise ConfigError("Le champ « archive_path » de [remote] est invalide.")
             port = remote_data.get("port", 2222)
             if not isinstance(port, int) or not 1 <= port <= 65535:
                 raise ConfigError("Le champ « port » de [remote] est invalide.")
@@ -151,12 +165,36 @@ def load_settings(app_dir: Path) -> Settings | None:
                 host=host.strip(),
                 user=user.strip(),
                 path=path.strip(),
+                archive_path=archive_path.strip(),
                 port=port,
                 ssh_key=ssh_key.strip() if isinstance(ssh_key, str) and ssh_key.strip() else None,
                 delete=bool(remote_data.get("delete", False)),
                 scan_mode=scan_mode,
             )
-    return Settings(*values, keep_tags=keep_tags, remote=remote)
+    navidrome: NavidromeSettings | None = None
+    navidrome_data = data.get("navidrome")
+    if navidrome_data is not None:
+        if not isinstance(navidrome_data, dict):
+            raise ConfigError("La section [navidrome] est invalide.")
+        url = navidrome_data.get("url")
+        user = navidrome_data.get("user")
+        if not isinstance(url, str) or not url.strip():
+            raise ConfigError("Le champ « url » de [navidrome] est absent.")
+        if not isinstance(user, str) or not user.strip():
+            raise ConfigError("Le champ « user » de [navidrome] est absent.")
+        password_file = navidrome_data.get("password_file")
+        if password_file is not None and not isinstance(password_file, str):
+            raise ConfigError("Le champ « password_file » de [navidrome] est invalide.")
+        client = navidrome_data.get("client", "music-forge")
+        if not isinstance(client, str) or not client.strip():
+            client = "music-forge"
+        navidrome = NavidromeSettings(
+            url=url.strip(),
+            user=user.strip(),
+            password_file=password_file.strip() if isinstance(password_file, str) and password_file.strip() else None,
+            client=client.strip(),
+        )
+    return Settings(*values, keep_tags=keep_tags, remote=remote, navidrome=navidrome)
 
 
 def save_settings(app_dir: Path, settings: Settings) -> None:
@@ -178,6 +216,16 @@ def save_settings(app_dir: Path, settings: Settings) -> None:
         "[tags]\n"
         f"keep = {keep}\n"
     )
+    if settings.navidrome is not None:
+        nav = settings.navidrome
+        content += (
+            "\n[navidrome]\n"
+            f"url = {toml_string(nav.url)}\n"
+            f"user = {toml_string(nav.user)}\n"
+        )
+        if nav.password_file:
+            content += f"password_file = {toml_string(nav.password_file)}\n"
+        content += f"client = {toml_string(nav.client)}\n"
     if settings.remote is not None:
         remote = settings.remote
         content += (
@@ -187,6 +235,7 @@ def save_settings(app_dir: Path, settings: Settings) -> None:
             f"user = {toml_string(remote.user)}\n"
             f"port = {remote.port}\n"
             f"path = {toml_string(remote.path)}\n"
+            f"archive_path = {toml_string(remote.archive_path)}\n"
         )
         if remote.ssh_key:
             content += f"ssh_key = {toml_string(remote.ssh_key)}\n"
@@ -264,6 +313,10 @@ def print_configuration(settings: Settings, app_dir: Path) -> None:
     else:
         print(f"  Distant          : {settings.remote.user}@{settings.remote.host}:{settings.remote.path}")
         print(f"                     scan={settings.remote.scan_mode} delete={settings.remote.delete}")
+    if settings.navidrome is None:
+        print("  Navidrome API    : non configurée")
+    else:
+        print(f"  Navidrome API    : {settings.navidrome.url} (user={settings.navidrome.user})")
     print("\nDonnées internes :")
     print(f"  Temporaires      : {app_dir / 'temp'}")
     print(f"  Journaux         : {app_dir / 'logs'}")
@@ -425,6 +478,7 @@ def configure(app_dir: Path, current: Settings | None) -> Settings | None:
                 values["archive"],
                 keep_tags=current.keep_tags if current else DEFAULT_KEEP_TAGS,
                 remote=current.remote if current else None,
+                navidrome=current.navidrome if current else None,
             )
             errors = validate_settings(settings)
             if errors:
@@ -469,6 +523,10 @@ def show_config(app_dir: Path) -> int:
     else:
         print(f"  Distant          : {settings.remote.user}@{settings.remote.host}:{settings.remote.path}")
         print(f"                     scan={settings.remote.scan_mode} delete={settings.remote.delete}")
+    if settings.navidrome is None:
+        print("  Navidrome API    : non configurée")
+    else:
+        print(f"  Navidrome API    : {settings.navidrome.url} (user={settings.navidrome.user})")
     return 0
 
 
@@ -620,6 +678,12 @@ def run_doctor(app_dir: Path) -> int:
                     for tool in ("rsync", "ssh"):
                         if shutil.which(tool) is None:
                             print(f"      ERREUR : {tool} introuvable")
+                            ok = False
+                if settings.navidrome is not None:
+                    print(f"    Navidrome      : {settings.navidrome.url} (user={settings.navidrome.user})")
+                    if settings.navidrome.password_file:
+                        if not Path(settings.navidrome.password_file).expanduser().is_file():
+                            print("      ERREUR : password_file introuvable")
                             ok = False
 
     print("  Outils :")
@@ -1035,11 +1099,20 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--remote-scan", action="store_true", help="lister la bibliothèque distante en SSH")
     parser.add_argument("--remote-delete", default=None, metavar="ARTISTE/ALBUM",
                         help="supprimer un album distant (double confirmation)")
-    parser.add_argument("--sync", action="store_true", help="envoyer les albums distants absents/obsolètes")
-    parser.add_argument("--sync-album", type=Path, default=None, help="envoyer un album local précis")
+    transfer_group = parser.add_mutually_exclusive_group()
+    transfer_group.add_argument("--push", action="store_true", help="envoyer le local vers le serveur")
+    transfer_group.add_argument("--pull", action="store_true", help="récupérer le serveur vers le local")
+    transfer_group.add_argument("--sync", action="store_true", help="synchronisation bidirectionnelle")
+    transfer_group.add_argument("--sync-album", type=Path, default=None, help="envoyer un album local précis")
+    parser.add_argument("--conflict", choices=sorted(CONFLICT_MODES), default="ask",
+                        help="comportement en cas de conflit (défaut : ask)")
     parser.add_argument("--sync-delete", action="store_true", help="autoriser --delete pendant la synchro")
     parser.add_argument("--yes", action="store_true", help="ne pas demander confirmation (--sync-delete / --remote-delete)")
     parser.add_argument("--bwlimit", default=None, help="limite rsync, ex. 10M")
+    parser.add_argument("--watch", action="store_true", help="surveiller l'Inbox (mode worker)")
+    parser.add_argument("--watch-once", action="store_true", help="traiter l'Inbox une seule fois")
+    parser.add_argument("--watch-interval", type=float, default=30.0, help="intervalle de surveillance (secondes)")
+    parser.add_argument("--watch-stability", type=float, default=5.0, help="délai de stabilité d'un fichier (secondes)")
     input_group = parser.add_mutually_exclusive_group()
     input_group.add_argument("--keep-input", action="store_true", help="conserver les ZIP bruts sans demander déplacement/suppression")
     input_group.add_argument("--delete-input", action="store_true", help="supprimer les ZIP après réussite, sans demander")
@@ -1099,8 +1172,12 @@ def main(argv: list[str] | None = None) -> int:
             or args.status
             or args.remote_scan
             or args.remote_delete
+            or args.push
+            or args.pull
             or args.sync
             or args.sync_album
+            or args.watch
+            or args.watch_once
         ):
             print(f"[ERREUR] Aucune configuration. Lancez d'abord « {APP_SHORT} --configure ».")
             return 1
@@ -1127,12 +1204,37 @@ def main(argv: list[str] | None = None) -> int:
     if args.status:
         return run_status(app_dir)
 
-    if args.remote_scan or args.remote_delete or args.sync or args.sync_album:
+    if args.watch or args.watch_once:
+        from .watch import watch_loop
+
+        return watch_loop(
+            settings,
+            app_dir,
+            interval=args.watch_interval,
+            stability=args.watch_stability,
+            once=args.watch_once,
+        )
+
+    if (
+        args.remote_scan
+        or args.remote_delete
+        or args.push
+        or args.pull
+        or args.sync
+        or args.sync_album
+    ):
         if settings.remote is None:
             print("[ERREUR] Aucune configuration [remote] active.")
             print("Ajoutez une section [remote] avec enabled = true dans settings.toml.")
             return 1
         database = library_db.db_path(app_dir)
+        if args.remote_delete or args.push or args.pull or args.sync or args.sync_album:
+            lock = remote_lock_active(settings.remote)
+            if lock is True:
+                print("[ERREUR] Le worker Music Forge est actif sur le serveur. Réessayez après son cycle.")
+                return 1
+            if lock is None:
+                print("[AVERTISSEMENT] Impossible de vérifier le verrou distant ; poursuite.")
         if args.remote_delete:
             return delete_album(
                 settings.remote,
@@ -1148,19 +1250,18 @@ def main(argv: list[str] | None = None) -> int:
             database,
         )
         print(f"Index local : {report.albums} album(s), {report.tracks} piste(s).")
-        if args.sync or args.remote_scan:
-            remote_paths = run_remote_scan(settings.remote)
-            if remote_paths is None:
-                return 1
-            counts = library_db.update_remote_scan(database, remote_paths)
-            print(f"Albums distants : {len(remote_paths)}")
-            print(
-                f"  À jour={counts.get('present', 0)} "
-                f"absents={counts.get('absent', 0)} "
-                f"obsolètes={counts.get('obsolete', 0)}"
-            )
-            if args.remote_scan and not (args.sync or args.sync_album):
-                return 0
+        inventory = run_remote_scan(settings.remote)
+        if inventory is None:
+            return 1
+        counts = library_db.update_remote_scan(database, inventory.albums)
+        print(f"Albums distants : {len(inventory.albums)} | archives distantes : {len(inventory.archives)}")
+        print(
+            f"  À jour={counts.get('present', 0)} "
+            f"absents={counts.get('absent', 0)} "
+            f"obsolètes={counts.get('obsolete', 0)}"
+        )
+        if args.remote_scan and not (args.push or args.pull or args.sync or args.sync_album):
+            return 0
         if args.sync_album:
             album_path = args.sync_album.expanduser().resolve()
             if not album_path.is_dir():
@@ -1171,27 +1272,50 @@ def main(argv: list[str] | None = None) -> int:
             except ValueError:
                 print(f"[ERREUR] Album hors bibliothèque : {album_path}")
                 return 1
-            albums = [album_path]
-        else:
-            rows = library_db.list_albums(database)
-            albums = [
-                row.path
-                for row in rows
-                if row.remote_status in {"absent", "obsolete", "unknown"} and row.path.is_dir()
-            ]
-        if not albums:
-            print("Tous les albums locaux sont à jour sur le serveur.")
-            return 0
-        return sync_albums(
+            delete = args.sync_delete or settings.remote.delete
+            return sync_albums(
+                settings.music_dir,
+                settings.remote,
+                [album_path],
+                database,
+                dry_run=args.dry_run,
+                delete=delete,
+                assume_yes=args.yes,
+                bwlimit=args.bwlimit,
+            )
+        mode = "push" if args.push else ("pull" if args.pull else "sync")
+        delete = args.sync_delete or settings.remote.delete
+        if delete and not args.dry_run and not args.yes:
+            try:
+                answer = input(
+                    "Activer --delete (miroir) pendant la synchronisation ? [o/N] "
+                ).strip().lower()
+            except EOFError:
+                answer = ""
+            if answer not in {"o", "oui", "y", "yes"}:
+                print("--delete désactivé.")
+                delete = False
+        code = sync_bidirectional(
             settings.music_dir,
+            settings.archive_dir,
             settings.remote,
-            albums,
+            inventory,
             database,
+            mode=mode,
+            conflict=args.conflict,
             dry_run=args.dry_run,
-            delete=args.sync_delete or settings.remote.delete,
-            assume_yes=args.yes,
+            delete=delete,
             bwlimit=args.bwlimit,
         )
+        if code == 0 and not args.dry_run:
+            library_db.scan(
+                settings.music_dir,
+                settings.archive_dir,
+                settings.input_dir,
+                database,
+            )
+            library_db.update_remote_scan(database, inventory.albums)
+        return code
 
     if args.rebuild_archives and args.verify_archives:
         print("[ERREUR] --rebuild-archives et --verify-archives sont incompatibles.")

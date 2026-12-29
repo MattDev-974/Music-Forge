@@ -1,0 +1,114 @@
+# Pile serveur optionnelle : worker Music Forge + WebDAV + point SSH/rsync.
+# À utiliser sur le Raspberry Pi, avec le stockage NFS du NAS Debian.
+#
+# Variables à définir dans .env :
+#   NAS_ADDR=192.168.1.10
+#   APP_UID=1000
+#   APP_GID=1000
+#   WEBDAV_USER=music
+#   WEBDAV_PASS=change-me
+#
+# Navidrome doit être joignable sous le nom "navidrome" sur le même réseau Docker.
+
+services:
+  music-sync:
+    build:
+      context: ./music-sync
+      args:
+        SYNC_UID: "${APP_UID:-1000}"
+        SYNC_GID: "${APP_GID:-1000}"
+    container_name: music-sync
+    restart: unless-stopped
+    ports:
+      - "2222:22"
+    volumes:
+      - nas_music:/music
+      - nas_archive:/archive
+      - "./music-sync/host_keys:/host_keys"
+      - "./music-sync/authorized_keys:/config/authorized_keys:ro"
+    environment:
+      NAVIDROME_URL: "http://navidrome:4533"
+      NAVIDROME_USER: "admin"
+      NAVIDROME_PASSWORD_FILE: "/run/secrets/navidrome_password"
+    secrets:
+      - navidrome_password
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 22"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  music-forge-worker:
+    build:
+      context: ..
+      dockerfile: docker/music-forge-worker/Dockerfile
+      args:
+        APP_UID: "${APP_UID:-1000}"
+        APP_GID: "${APP_GID:-1000}"
+    container_name: music-forge-worker
+    restart: unless-stopped
+    volumes:
+      - nas_inbox:/srv/music/Inbox
+      - nas_music:/srv/music/Music
+      - nas_archive:/srv/music/Archive
+      - nas_data:/srv/music/.music-forge
+      - "./music-forge-worker/config:/srv/music/.music-forge/config:ro"
+    environment:
+      MUSIC_FORGE_APP_DIR: "/srv/music/.music-forge"
+    secrets:
+      - navidrome_password
+    healthcheck:
+      test: ["CMD-SHELL", "pgrep -f 'music-forge --watch' >/dev/null"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+
+  webdav:
+    image: rclone/rclone:1.76.1
+    container_name: music-webdav
+    restart: unless-stopped
+    user: "${APP_UID:-1000}:${APP_GID:-1000}"
+    ports:
+      - "8080:8080"
+    volumes:
+      - nas_inbox:/inbox
+    command:
+      - serve
+      - webdav
+      - /inbox
+      - --addr
+      - ":8080"
+      - --user
+      - "${WEBDAV_USER:-music}"
+      - --pass
+      - "${WEBDAV_PASS:-change-me}"
+
+volumes:
+  nas_inbox:
+    driver: local
+    driver_opts:
+      type: nfs
+      o: "addr=${NAS_ADDR},rw,nfsvers=4"
+      device: ":/srv/music/Inbox"
+  nas_music:
+    driver: local
+    driver_opts:
+      type: nfs
+      o: "addr=${NAS_ADDR},rw,nfsvers=4"
+      device: ":/srv/music/Music"
+  nas_archive:
+    driver: local
+    driver_opts:
+      type: nfs
+      o: "addr=${NAS_ADDR},rw,nfsvers=4"
+      device: ":/srv/music/Archive"
+  nas_data:
+    driver: local
+    driver_opts:
+      type: nfs
+      o: "addr=${NAS_ADDR},rw,nfsvers=4"
+      device: ":/srv/music/.music-forge"
+
+secrets:
+  navidrome_password:
+    file: ./music-forge-worker/navidrome_password.txt

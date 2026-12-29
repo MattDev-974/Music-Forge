@@ -47,3 +47,10 @@ Thumbs.db
 /docker/music-sync/authorized_keys
 /docker/music-sync/navidrome_password.txt
 /docker/music-sync/host_keys/
+
+# Outils locaux (uv, cache)
+/.tools/
+
+# Worker serveur : secrets et config locale
+/docker/music-forge-worker/navidrome_password.txt
+/docker/music-forge-worker/config/

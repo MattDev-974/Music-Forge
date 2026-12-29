@@ -158,3 +158,41 @@ def test_save_settings_roundtrip_remote(tmp_path: Path) -> None:
     loaded = cli.load_settings(tmp_path)
     assert loaded is not None
     assert loaded.remote == remote
+
+
+def test_load_settings_navidrome(tmp_path: Path) -> None:
+    _write_settings(
+        tmp_path,
+        '\n'.join(
+            [
+                "[navidrome]",
+                'url = "http://navidrome:4533"',
+                'user = "admin"',
+                'password_file = "/run/secrets/navidrome_password"',
+            ]
+        ),
+    )
+    settings = cli.load_settings(tmp_path)
+    assert settings is not None
+    assert settings.navidrome is not None
+    assert settings.navidrome.url == "http://navidrome:4533"
+    assert settings.navidrome.user == "admin"
+    assert settings.navidrome.password_file == "/run/secrets/navidrome_password"
+
+
+def test_save_settings_roundtrip_navidrome(tmp_path: Path) -> None:
+    nav = cli.NavidromeSettings(
+        url="http://navidrome:4533",
+        user="admin",
+        password_file="/run/secrets/navidrome_password",
+    )
+    settings = cli.Settings(
+        tmp_path / "input",
+        tmp_path / "music",
+        tmp_path / "archive",
+        navidrome=nav,
+    )
+    cli.save_settings(tmp_path, settings)
+    loaded = cli.load_settings(tmp_path)
+    assert loaded is not None
+    assert loaded.navidrome == nav

@@ -3,7 +3,7 @@
 
 from pathlib import Path
 
-__version__ = "1.4.0"
+__version__ = "1.5.0"
 
 
 def default_work_dir() -> Path:

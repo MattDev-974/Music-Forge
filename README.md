@@ -52,12 +52,13 @@ Ajoutez `--purge` pour supprimer aussi la configuration et les journaux.
 
 ### Installation manuelle (version autonome)
 
-Téléchargez l'archive Linux et son fichier `.sha256` depuis les
+Téléchargez l'archive correspondant à l'architecture (`x86_64` ou `arm64`) et
+son fichier `.sha256` depuis les
 [Releases](https://github.com/MattDev-974/Music-Forge/releases), vérifiez
 l'archive, décompressez-la, puis lancez :
 
 ```bash
-sha256sum -c MusicForge-linux-x86_64.tar.gz.sha256
+sha256sum -c MusicForge-linux-x86_64.tar.gz.sha256   # ou arm64
 tar xzf MusicForge-linux-x86_64.tar.gz
 cd MusicForge
 ./MusicForge
@@ -99,6 +100,8 @@ music-forge --scan-library     # mettre à jour l'index SQLite
 music-forge --list-albums      # lister les albums indexés
 music-forge --status           # résumé de la bibliothèque
 music-forge --doctor           # diagnostic de l'installation
+music-forge --watch            # surveiller l'Inbox (worker)
+music-forge --watch-once       # traiter l'Inbox une fois
 music-forge --keep-input       # conserver sans demander quoi faire
 music-forge --delete-input     # supprimer après réussite, sans demander
 music-forge --quarantine-errors
@@ -198,6 +201,7 @@ host = "monserveur"
 user = "sync"
 port = 2222
 path = "/music"
+archive_path = "/archive"
 ssh_key = "~/.ssh/music-forge-sync"
 delete = false
 scan_mode = "container"
@@ -206,10 +210,12 @@ scan_mode = "container"
 Commandes :
 
 ```bash
-music-forge --remote-scan          # inventaire de la bibliothèque distante
-music-forge --sync --dry-run       # simulation
-music-forge --sync                 # albums absents/obsolètes
-music-forge --sync-album PATH      # album précis
+music-forge --remote-scan          # inventaire musique + archives distantes
+music-forge --push                 # PC → serveur
+music-forge --pull                 # serveur → PC
+music-forge --sync                 # bidirectionnel
+music-forge --push --dry-run       # simulation
+music-forge --sync --conflict ask  # conflits : demander/ignorer
 music-forge --sync --bwlimit 10M   # limite de bande passante
 music-forge --sync --sync-delete --yes  # miroir, confirmation explicite
 music-forge --remote-delete "Artiste/Album"  # suppression distante, double confirmation
@@ -218,12 +224,30 @@ music-forge --remote-delete "Artiste/Album"  # suppression distante, double conf
 Dans la TUI :
 - `y` scanne la bibliothèque distante ;
 - `u` envoie l’album local sélectionné ;
-- `U` envoie tous les albums absents/obsolètes ;
+- `U` envoie tous les albums/archives locaux ;
+- `l` récupère tout depuis le serveur ;
+- `s` synchronise dans les deux sens ;
 - `d` supprime l’album distant sélectionné (double confirmation) ;
 - `A`/`V` archivent/vérifient toute la bibliothèque.
 
 L’upload n’est jamais automatique après un import : il reste une action
 explicite.
+
+### Serveur worker + WebDAV
+
+Pour un serveur toujours allumé (Raspberry Pi + NAS NFS) avec dépôt WebDAV
+depuis le téléphone et traitement automatique de l’Inbox :
+
+- guide : [`docker/music-forge-worker/README.md`](docker/music-forge-worker/README.md)
+- pile Compose : [`docker/compose.server.example.yml`](docker/compose.server.example.yml)
+- image Docker multi-arch : `ghcr.io/mattdev-974/music-forge-server`
+- dossier autonome Linux `x86_64` et `arm64` dans les Releases.
+
+Le worker peut aussi être lancé sans Docker :
+
+```bash
+music-forge --watch
+```
 
 ### Diagnostic
 

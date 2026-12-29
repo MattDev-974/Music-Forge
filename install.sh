@@ -8,7 +8,6 @@ BIN_DIR="${XDG_BIN_HOME:-$HOME/.local/bin}"
 VERSION=""
 UNINSTALL=0
 PURGE=0
-ASSET_NAME="MusicForge-linux-x86_64.tar.gz"
 
 usage() {
   cat <<'EOF'
@@ -105,9 +104,11 @@ case "$(uname -s)" in
 esac
 
 case "$(uname -m)" in
-  x86_64|amd64) ;;
+  x86_64|amd64) ARCH="x86_64" ;;
+  aarch64|arm64) ARCH="arm64" ;;
   *) fail "architecture non prise en charge : $(uname -m). Utilisez l'installation depuis les sources." ;;
 esac
+ASSET_NAME="MusicForge-linux-${ARCH}.tar.gz"
 
 for command in curl tar sha256sum; do
   command -v "$command" >/dev/null 2>&1 || fail "$command est requis."

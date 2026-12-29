@@ -6,9 +6,10 @@ on:
 
 permissions:
   contents: write
+  packages: write
 
 jobs:
-  build-linux:
+  build-x86_64:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -18,6 +19,53 @@ jobs:
       - run: ./scripts/build.sh
       - run: tar -czf MusicForge-linux-x86_64.tar.gz -C dist MusicForge
       - run: sha256sum MusicForge-linux-x86_64.tar.gz > MusicForge-linux-x86_64.tar.gz.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-x86_64
+          path: |
+            MusicForge-linux-x86_64.tar.gz
+            MusicForge-linux-x86_64.tar.gz.sha256
+
+  build-arm64:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - name: Build standalone ARM64
+        run: |
+          docker run --rm --platform linux/arm64 \
+            -v "$PWD":/work -w /work python:3.13-slim bash -c '
+              set -e
+              pip install --no-cache-dir . pyinstaller
+              pyinstaller --noconfirm --clean --onedir --name MusicForge \
+                --paths src --collect-all mutagen --collect-all textual \
+                --add-data "config/settings.example.toml:config" \
+                packaging/entrypoint.py
+              cp LICENSE THIRD_PARTY_LICENSES.md README.md CHANGELOG.md dist/MusicForge/
+              mkdir -p dist/MusicForge/config dist/MusicForge/scripts
+              cp config/settings.example.toml dist/MusicForge/config/settings.example.toml
+              cp scripts/start-webdav.sh dist/MusicForge/scripts/start-webdav.sh
+              ./dist/MusicForge/MusicForge --version
+            '
+          sudo chown -R "$(id -u):$(id -g)" build dist
+          tar -czf MusicForge-linux-arm64.tar.gz -C dist MusicForge
+          sha256sum MusicForge-linux-arm64.tar.gz > MusicForge-linux-arm64.tar.gz.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-arm64
+          path: |
+            MusicForge-linux-arm64.tar.gz
+            MusicForge-linux-arm64.tar.gz.sha256
+
+  publish:
+    needs: [build-x86_64, build-arm64]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          merge-multiple: true
       - uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
@@ -25,4 +73,27 @@ jobs:
           files: |
             MusicForge-linux-x86_64.tar.gz
             MusicForge-linux-x86_64.tar.gz.sha256
+            MusicForge-linux-arm64.tar.gz
+            MusicForge-linux-arm64.tar.gz.sha256
             install.sh
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/music-forge-worker/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ghcr.io/mattdev-974/music-forge-server:${{ github.ref_name }}
+            ghcr.io/mattdev-974/music-forge-server:latest

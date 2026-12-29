@@ -56,6 +56,14 @@ l'application. Il est construit à partir des composants Alpine suivants :
 | jq | Lecture des réponses JSON | MIT |
 | netcat-openbsd | Healthcheck | BSD |
 
+Le worker Docker et le service WebDAV optionnel utilisent en plus :
+
+| Component | Role | License |
+| --- | --- | --- |
+| Python 3.13 (image Docker) | Runtime worker | PSF-2.0 |
+| FFmpeg (paquet Debian) | Conversion/analyse | LGPL/GPL selon build |
+| rclone | Serveur WebDAV pour le téléphone | MIT |
+
 ## Notes
 
 - `mutagen` is imported directly by the application. As a GPL-2.0-or-later

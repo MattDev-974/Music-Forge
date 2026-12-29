@@ -32,6 +32,15 @@ host = "monserveur"
 user = "sync"
 port = 2222
 path = "/music"
+archive_path = "/archive"
 ssh_key = "~/.ssh/music-forge-sync"
 delete = false
 scan_mode = "container"   # container | none
+
+[navidrome]
+# Utilisé par le worker ou pour déclencher un scan après import.
+# Le mot de passe est lu depuis password_file ou la variable NAVIDROME_PASSWORD.
+url = "http://navidrome:4533"
+user = "admin"
+password_file = "/run/secrets/navidrome_password"
+client = "music-forge"

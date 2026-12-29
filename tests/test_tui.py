@@ -7,6 +7,7 @@ from textual.widgets import TabbedContent
 
 import music_forge.tui.app as tui_app
 from music_forge.library import db as library_db
+from music_forge.remote import RemoteInventory
 from music_forge.tui.app import ConfirmScreen, MusicForgeApp
 
 
@@ -91,7 +92,11 @@ def test_tui_remote_scan_updates_table(tmp_path: Path, monkeypatch) -> None:
         encoding="utf-8",
     )
     monkeypatch.setenv("MUSIC_FORGE_APP_DIR", str(tmp_path))
-    monkeypatch.setattr(tui_app, "run_remote_scan", lambda remote: ["Artiste/Album"])
+    monkeypatch.setattr(
+        tui_app,
+        "run_remote_scan",
+        lambda remote: RemoteInventory(albums=["Artiste/Album"], archives=[]),
+    )
 
     async def run() -> None:
         app = MusicForgeApp(app_dir=tmp_path, auto_scan=False)

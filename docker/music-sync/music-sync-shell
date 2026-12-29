@@ -17,7 +17,7 @@ case "$cmd" in
   "rsync --server"*)
     exec /bin/sh -c "$cmd"
     ;;
-  "find /music"*)
+  "find /music"*|"find /archive"*)
     case "$cmd" in
       *-delete*|*-exec*|*-execdir*|*-ok*|*-okdir*|*-fprint*|*-fls*)
         echo "Commande find refusée." >&2
