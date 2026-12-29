@@ -32,7 +32,6 @@ from .remote import (
     SCAN_MODES,
     RemoteSettings,
     delete_album,
-    remote_lock_active,
     run_remote_scan,
     sync_albums,
     sync_bidirectional,
@@ -1228,13 +1227,6 @@ def main(argv: list[str] | None = None) -> int:
             print("Ajoutez une section [remote] avec enabled = true dans settings.toml.")
             return 1
         database = library_db.db_path(app_dir)
-        if args.remote_delete or args.push or args.pull or args.sync or args.sync_album:
-            lock = remote_lock_active(settings.remote)
-            if lock is True:
-                print("[ERREUR] Le worker Music Forge est actif sur le serveur. Réessayez après son cycle.")
-                return 1
-            if lock is None:
-                print("[AVERTISSEMENT] Impossible de vérifier le verrou distant ; poursuite.")
         if args.remote_delete:
             return delete_album(
                 settings.remote,

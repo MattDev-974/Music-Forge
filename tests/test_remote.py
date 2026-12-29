@@ -127,6 +127,7 @@ def test_sync_bidirectional_pushes_and_pulls(tmp_path: Path, monkeypatch) -> Non
         database,
         mode="sync",
         conflict="skip",
+        use_lock=False,
     )
 
     assert code == 0
@@ -166,6 +167,7 @@ def test_sync_conflict_skip_does_nothing(tmp_path: Path, monkeypatch) -> None:
         database,
         mode="sync",
         conflict="skip",
+        use_lock=False,
     )
 
     assert code == 0

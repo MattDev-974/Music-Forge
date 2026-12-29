@@ -15,10 +15,13 @@ COPY sshd_config /etc/ssh/sshd_config
 COPY music-sync-shell /usr/local/bin/music-sync-shell
 COPY scan.sh /usr/local/bin/scan.sh
 COPY delete-album.sh /usr/local/bin/delete-album.sh
+COPY lock.sh /usr/local/bin/music-sync-lock
+COPY unlock.sh /usr/local/bin/music-sync-unlock
 COPY entrypoint.sh /entrypoint.sh
 
 RUN chmod 755 /usr/local/bin/music-sync-shell /usr/local/bin/scan.sh \
-    /usr/local/bin/delete-album.sh /entrypoint.sh
+    /usr/local/bin/delete-album.sh /usr/local/bin/music-sync-lock \
+    /usr/local/bin/music-sync-unlock /entrypoint.sh
 
 EXPOSE 22
 ENTRYPOINT ["/entrypoint.sh"]

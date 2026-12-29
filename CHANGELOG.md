@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.5.1
+
+- Verrou distant partagé entre le PC et le worker via le conteneur `music-sync`.
+- Empêche deux importateurs d'écrire simultanément sur la bibliothèque.
+- Test CI du worker Docker (`--watch-once`) en plus du build de l'image.
+- Correction du build ARM64 (binutils pour PyInstaller).
+
 ## 1.5.0
 
 - Synchronisation bidirectionnelle PC ↔ serveur pour les albums et les archives :

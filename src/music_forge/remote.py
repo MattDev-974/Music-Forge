@@ -5,10 +5,13 @@ from __future__ import annotations
 
 import base64
 import datetime as dt
+import os
 import shlex
 import shutil
+import socket
 import subprocess
 import sys
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -227,6 +230,29 @@ def run_remote_scan(remote: RemoteSettings) -> RemoteInventory | None:
     return RemoteInventory(albums=albums, archives=archives)
 
 
+@contextmanager
+def remote_lock(remote: RemoteSettings, owner: str | None = None):
+    """Verrou distant partagé avec le worker (via le conteneur music-sync)."""
+    owner = owner or f"pc:{socket.gethostname()}:{os.getpid()}"
+    encoded = base64.b64encode(owner.encode("utf-8")).decode("ascii")
+    lock = ssh_command(remote, f"lock {encoded}")
+    try:
+        result = subprocess.run(lock, capture_output=True, text=True, check=False)
+    except OSError:
+        result = None
+    if result is None or result.returncode != 0:
+        yield False
+        return
+    try:
+        yield True
+    finally:
+        unlock = ssh_command(remote, f"unlock {encoded}")
+        try:
+            subprocess.run(unlock, capture_output=True, text=True, check=False)
+        except OSError:
+            pass
+
+
 def remote_lock_active(remote: RemoteSettings) -> bool | None:
     """True si le worker tient le verrou distant, None si vérification impossible."""
     command = ssh_command(
@@ -247,7 +273,7 @@ def delete_album_command(remote: RemoteSettings, relative_path: str) -> list[str
     return ssh_command(remote, f"delete-album {encoded}")
 
 
-def delete_album(
+def _delete_album(
     remote: RemoteSettings,
     relative_path: str,
     db_path: Path | None = None,
@@ -437,7 +463,7 @@ def _sync_archive_pull(
     return code
 
 
-def sync_bidirectional(
+def _sync_bidirectional(
     music_dir: Path,
     archive_dir: Path,
     remote: RemoteSettings,
@@ -593,7 +619,7 @@ def sync_bidirectional(
     return 1 if errors else 0
 
 
-def sync_albums(
+def _sync_albums(
     music_dir: Path,
     remote: RemoteSettings,
     albums: list[Path],
@@ -652,3 +678,66 @@ def sync_albums(
 
     print("\nSynchronisation terminée." if errors == 0 else "\nSynchronisation terminée avec erreurs.")
     return 1 if errors else 0
+
+
+def delete_album(
+    remote: RemoteSettings,
+    relative_path: str,
+    db_path: Path | None = None,
+    dry_run: bool = False,
+    assume_yes: bool = False,
+    use_lock: bool = True,
+) -> int:
+    if not use_lock or dry_run:
+        return _delete_album(remote, relative_path, db_path, dry_run, assume_yes)
+    with remote_lock(remote) as acquired:
+        if not acquired:
+            print("[ERREUR] Le serveur est occupé par un autre importateur.")
+            return 1
+        return _delete_album(remote, relative_path, db_path, dry_run, assume_yes)
+
+
+def sync_bidirectional(
+    music_dir: Path,
+    archive_dir: Path,
+    remote: RemoteSettings,
+    inventory: RemoteInventory,
+    db_path: Path | None = None,
+    mode: str = "sync",
+    conflict: str = "ask",
+    dry_run: bool = False,
+    delete: bool = False,
+    bwlimit: str | None = None,
+    use_lock: bool = True,
+) -> int:
+    if not use_lock or dry_run:
+        return _sync_bidirectional(
+            music_dir, archive_dir, remote, inventory, db_path, mode, conflict, dry_run, delete, bwlimit
+        )
+    with remote_lock(remote) as acquired:
+        if not acquired:
+            print("[ERREUR] Le serveur est occupé par un autre importateur.")
+            return 1
+        return _sync_bidirectional(
+            music_dir, archive_dir, remote, inventory, db_path, mode, conflict, dry_run, delete, bwlimit
+        )
+
+
+def sync_albums(
+    music_dir: Path,
+    remote: RemoteSettings,
+    albums: list[Path],
+    db_path: Path | None = None,
+    dry_run: bool = False,
+    delete: bool = False,
+    assume_yes: bool = False,
+    bwlimit: str | None = None,
+    use_lock: bool = True,
+) -> int:
+    if not use_lock or dry_run:
+        return _sync_albums(music_dir, remote, albums, db_path, dry_run, delete, assume_yes, bwlimit)
+    with remote_lock(remote) as acquired:
+        if not acquired:
+            print("[ERREUR] Le serveur est occupé par un autre importateur.")
+            return 1
+        return _sync_albums(music_dir, remote, albums, db_path, dry_run, delete, assume_yes, bwlimit)

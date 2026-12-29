@@ -33,6 +33,14 @@ case "$cmd" in
     encoded="${cmd#delete-album }"
     exec /usr/local/bin/delete-album.sh "$encoded"
     ;;
+  "lock "*)
+    encoded="${cmd#lock }"
+    exec /usr/local/bin/music-sync-lock "$encoded"
+    ;;
+  "unlock "*)
+    encoded="${cmd#unlock }"
+    exec /usr/local/bin/music-sync-unlock "$encoded"
+    ;;
   *)
     echo "Commande non autorisée." >&2
     exit 1

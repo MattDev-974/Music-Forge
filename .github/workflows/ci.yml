@@ -43,3 +43,15 @@ jobs:
           load: true
           tags: music-forge-worker:test
       - run: docker run --rm music-forge-worker:test --version
+      - name: Worker smoke test
+        run: |
+          mkdir -p /tmp/mf/input /tmp/mf/music /tmp/mf/archive /tmp/mf/data/config
+          cat > /tmp/mf/data/config/settings.toml <<'EOF'
+          version = 1
+
+          [paths]
+          input_dir = "/srv/music/input"
+          music_dir = "/srv/music/music"
+          archive_dir = "/srv/music/archive"
+          EOF
+          docker run --rm --user "$(id -u):$(id -g)"             -v /tmp/mf:/srv/music             -e MUSIC_FORGE_APP_DIR=/srv/music/data             music-forge-worker:test --watch-once --watch-stability 0

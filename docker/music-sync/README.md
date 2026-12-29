@@ -48,7 +48,8 @@ ssh -p 2222 -i ~/.ssh/music-forge-sync sync@monserveur \
 ```
 
 Le shell interactif est désactivé. Seules les commandes `rsync`, `find /music`,
-`scan` et `delete-album` sont autorisées par `music-sync-shell`.
+`find /archive`, `scan`, `delete-album`, `lock` et `unlock` sont autorisées par
+`music-sync-shell`.
 
 ## Sécurité
 
