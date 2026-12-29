@@ -54,3 +54,6 @@ Thumbs.db
 # Worker serveur : secrets et config locale
 /docker/music-forge-worker/navidrome_password.txt
 /docker/music-forge-worker/config/
+
+# Staging distribution serveur
+/dist-server/
