@@ -43,14 +43,14 @@ Sous-dossiers montés par le Compose :
 Une image multi-arch `amd64` / `arm64` est publiée à chaque release :
 
 ```bash
-docker pull ghcr.io/mattdev-974/music-forge-server:1.5.1
+docker pull ghcr.io/mattdev-974/music-forge-server:v1.5.1
 ```
 
 Dans `compose.server.example.yml`, vous pouvez remplacer le `build` du worker
 par :
 
 ```yaml
-image: ghcr.io/mattdev-974/music-forge-server:1.5.1
+image: ghcr.io/mattdev-974/music-forge-server:v1.5.1
 ```
 
 Si le paquet GHCR est privé, connectez-vous d’abord :
