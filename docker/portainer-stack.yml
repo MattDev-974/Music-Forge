@@ -5,13 +5,14 @@
 #   sudo chown -R 1000:1000 /srv/music
 #
 # Variables à définir dans Portainer :
+#   MUSIC_ROOT=/srv/music
 #   NAVIDROME_URL=http://192.168.1.50:4533
 #   NAVIDROME_USER=admin
 #   NAVIDROME_PASSWORD=mot-de-passe-admin
 #   WEBDAV_USER=music
 #   WEBDAV_PASS=mot-de-passe-webdav
 #
-# Navidrome doit monter /srv/music/Music sur /music:ro.
+# Navidrome doit monter ${MUSIC_ROOT}/Music sur /music:ro.
 
 services:
   music-forge-worker:
@@ -28,8 +29,8 @@ services:
       MUSIC_FORGE_NAVIDROME_USER: ${NAVIDROME_USER:-admin}
       NAVIDROME_PASSWORD: ${NAVIDROME_PASSWORD}
     volumes:
-      - /srv/music:/srv/music
-      - /srv/music/.music-forge:/data
+      - ${MUSIC_ROOT:-/srv/music}:/srv/music
+      - ${MUSIC_ROOT:-/srv/music}/.music-forge:/data
     healthcheck:
       test: ["CMD-SHELL", "pgrep -f 'music-forge --watch' >/dev/null"]
       interval: 60s
@@ -54,4 +55,4 @@ services:
     ports:
       - "8080:8080"
     volumes:
-      - /srv/music:/srv/music
+      - ${MUSIC_ROOT:-/srv/music}:/srv/music

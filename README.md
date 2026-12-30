@@ -72,12 +72,16 @@ Créer une stack avec [`docker/portainer-stack.yml`](docker/portainer-stack.yml)
 et ces variables :
 
 ```text
+MUSIC_ROOT=/srv/music
 NAVIDROME_URL=http://192.168.1.50:4533
 NAVIDROME_USER=admin
 NAVIDROME_PASSWORD=mot-de-passe-admin
 WEBDAV_USER=music
 WEBDAV_PASS=mot-de-passe-webdav
 ```
+
+`MUSIC_ROOT` est le dossier racine sur le Pi. Il contient `Inbox`, `Music`,
+`Archive` et `.music-forge`.
 
 La stack contient :
 
