@@ -46,36 +46,24 @@ Raspberry Pi
 
 PC
   ├── copie locale
-  ├── monte /srv/music en NFS
+  ├── SSH/rsync direct vers le Pi
   └── synchronise via la TUI
 ```
 
-Pas de NAS, pas de `music-sync`, pas de fichiers de config sur le serveur.
+Pas de NAS, pas de NFS, pas de `music-sync`, pas de fichier de config sur le
+serveur.
 
 ## Serveur Raspberry Pi
 
-### 1. Stockage et NFS
+### 1. Stockage
 
 Sur le Pi :
 
 ```bash
 sudo apt update
-sudo apt install -y nfs-kernel-server
+sudo apt install -y openssh-server
 sudo mkdir -p /srv/music/{Inbox,Music,Archive,.music-forge}
 sudo chown -R 1000:1000 /srv/music
-```
-
-`/etc/exports` :
-
-```text
-/srv/music 192.168.1.20(rw,sync,no_subtree_check,all_squash,anonuid=1000,anongid=1000)
-```
-
-Remplace l’IP par celle du PC. Ajoute une ligne par PC. `all_squash` évite les
-problèmes d’UID entre les PC.
-
-```bash
-sudo exportfs -ra
 ```
 
 ### 2. Stack Portainer
@@ -111,18 +99,18 @@ Redémarrer Navidrome après modification.
 
 ## Client PC
 
-### Monter le Pi en NFS
+### Accès SSH
 
 ```bash
-sudo apt install -y nfs-common rsync
-sudo mkdir -p /mnt/pi
-sudo mount -t nfs 192.168.1.50:/srv/music /mnt/pi
+sudo apt install -y rsync openssh-client
+ssh-keygen -t ed25519 -f ~/.ssh/music-forge-pi -N ""
+ssh-copy-id -i ~/.ssh/music-forge-pi.pub pi@192.168.1.50
 ```
 
-Pour rendre le montage permanent, ajouter dans `/etc/fstab` :
+Test :
 
-```text
-192.168.1.50:/srv/music /mnt/pi nfs rw,nofail 0 0
+```bash
+ssh -i ~/.ssh/music-forge-pi pi@192.168.1.50   "find /srv/music/Music -maxdepth 1 -type d -print"
 ```
 
 ### Configurer la TUI
@@ -136,9 +124,13 @@ music-forge
 Onglet **Configuration** :
 
 - dossiers locaux ;
-- **mode distant : NFS** ;
-- chemin Music : `/mnt/pi/Music` ;
-- chemin Archive : `/mnt/pi/Archive` ;
+- **mode distant : SSH/rsync direct** ;
+- hôte : `192.168.1.50` ;
+- utilisateur : `pi` ;
+- port : `22` ;
+- clé SSH : `~/.ssh/music-forge-pi` ;
+- chemin Music : `/srv/music/Music` ;
+- chemin Archive : `/srv/music/Archive` ;
 - URL Navidrome : `http://192.168.1.50:4533` ;
 - utilisateur admin ;
 - mot de passe admin ;
@@ -149,9 +141,13 @@ Onglet **Configuration** :
 ```toml
 [remote]
 enabled = true
-mode = "nfs"
-path = "/mnt/pi/Music"
-archive_path = "/mnt/pi/Archive"
+mode = "ssh"
+host = "192.168.1.50"
+user = "pi"
+port = 22
+path = "/srv/music/Music"
+archive_path = "/srv/music/Archive"
+ssh_key = "~/.ssh/music-forge-pi"
 delete = false
 
 [navidrome]

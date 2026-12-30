@@ -209,3 +209,29 @@ def test_settings_from_env(tmp_path: Path, monkeypatch) -> None:
     assert settings.input_dir == (tmp_path / "input").resolve()
     assert settings.navidrome is not None
     assert settings.navidrome.url == "http://pi:4533"
+
+
+def test_load_settings_remote_ssh(tmp_path: Path) -> None:
+    _write_settings(
+        tmp_path,
+        '\n'.join(
+            [
+                "[remote]",
+                "enabled = true",
+                'mode = "ssh"',
+                'host = "192.168.1.50"',
+                'user = "pi"',
+                "port = 22",
+                'path = "/srv/music/Music"',
+                'archive_path = "/srv/music/Archive"',
+                'ssh_key = "~/.ssh/music-forge-pi"',
+                'scan_mode = "none"',
+            ]
+        ),
+    )
+    settings = cli.load_settings(tmp_path)
+    assert settings is not None
+    assert settings.remote is not None
+    assert settings.remote.mode == "ssh"
+    assert settings.remote.host == "192.168.1.50"
+    assert settings.remote.path == "/srv/music/Music"

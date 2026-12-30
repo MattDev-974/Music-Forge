@@ -197,3 +197,18 @@ def test_nfs_scan_lock_and_delete(tmp_path: Path) -> None:
 
     assert remote_mod.delete_album(remote, "Artiste/Album", assume_yes=True, use_lock=False) == 0
     assert not album.exists()
+
+
+def test_ssh_mode_targets_host_paths(tmp_path: Path) -> None:
+    remote = make_remote(
+        mode="ssh",
+        path="/srv/music/Music",
+        archive_path="/srv/music/Archive",
+        port=22,
+    )
+    local_album = tmp_path / "Album"
+    local_album.mkdir()
+    push = rsync_push(remote, local_album, "/srv/music/Music/Artiste/Album")
+    assert push[-1] == "sync@monserveur:/srv/music/Music/Artiste/Album/"
+    listing = remote_scan_command(remote)
+    assert "/srv/music/Music" in listing[-1]

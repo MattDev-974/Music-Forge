@@ -18,7 +18,7 @@ from pathlib import Path
 from .lock import library_lock
 
 SCAN_MODES = {"container", "none"}
-REMOTE_MODES = {"container", "nfs"}
+REMOTE_MODES = {"container", "nfs", "ssh"}
 SYNC_MODES = {"push", "pull", "sync"}
 CONFLICT_MODES = {"ask", "skip", "push", "pull"}
 
@@ -322,6 +322,26 @@ def remote_lock(remote: RemoteSettings, owner: str | None = None):
             yield acquired
         return
     owner = owner or f"pc:{socket.gethostname()}:{os.getpid()}"
+    if remote.mode == "ssh":
+        lock_path = remote.path.rstrip("/") + "/.music-forge.lock"
+        lock_command = ssh_command(remote, f"mkdir {shlex.quote(lock_path)}")
+        try:
+            result = subprocess.run(lock_command, capture_output=True, text=True, check=False)
+        except OSError:
+            yield False
+            return
+        if result.returncode != 0:
+            yield False
+            return
+        try:
+            yield True
+        finally:
+            release = ssh_command(remote, f"rm -rf -- {shlex.quote(lock_path)}")
+            try:
+                subprocess.run(release, capture_output=True, text=True, check=False)
+            except OSError:
+                pass
+        return
     encoded = base64.b64encode(owner.encode("utf-8")).decode("ascii")
     lock = ssh_command(remote, f"lock {encoded}")
     try:
@@ -345,6 +365,14 @@ def remote_lock_active(remote: RemoteSettings) -> bool | None:
     """True si le worker tient le verrou distant, None si vérification impossible."""
     if remote.mode == "nfs":
         return (Path(remote.path) / ".music-forge.lock").exists()
+    if remote.mode == "ssh":
+        lock_path = remote.path.rstrip("/") + "/.music-forge.lock"
+        command = ssh_command(remote, f"test -d {shlex.quote(lock_path)} && echo yes")
+        try:
+            result = subprocess.run(command, capture_output=True, text=True, check=False)
+        except OSError:
+            return None
+        return bool(result.stdout.strip())
     command = ssh_command(
         remote,
         f"find {shlex.quote(remote.path.rstrip('/') or '/')} -maxdepth 1 -name .music-forge.lock -print",
@@ -391,6 +419,30 @@ def _delete_album(
         except EOFError:
             print("Suppression annulée.")
             return 0
+    if remote.mode == "ssh":
+        target = remote.path.rstrip("/") + "/" + relative
+        command = ssh_command(remote, f"rm -rf -- {shlex.quote(target)}")
+        print(f"$ {shlex.join(command)}")
+        if dry_run:
+            print("Simulation : aucun album distant supprimé.")
+            return 0
+        try:
+            result = subprocess.run(command, check=False)
+        except OSError as exc:
+            print(f"[ERREUR] Suppression distante impossible : {exc}")
+            return 1
+        if result.returncode != 0:
+            print("[ERREUR] Suppression distante échouée.")
+            return result.returncode
+        if db_path is not None and db_path.is_file():
+            try:
+                from .library import db as library_db
+
+                library_db.remove_remote_album(db_path, relative)
+            except Exception:
+                pass
+        print(f"Album distant supprimé : {relative}")
+        return 0
     if remote.mode == "nfs":
         target = Path(remote.path) / relative
         if dry_run:
@@ -444,7 +496,7 @@ def _delete_album(
 
 
 def scan_command(remote: RemoteSettings) -> list[str] | None:
-    if remote.mode == "nfs" or remote.scan_mode == "none":
+    if remote.mode in {"nfs", "ssh"} or remote.scan_mode == "none":
         return None
     return ssh_command(remote, "scan")
 

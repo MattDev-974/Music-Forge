@@ -131,14 +131,18 @@ class MusicForgeApp(App[None]):
                     yield Label("Distant", classes="section")
                     yield Checkbox("Synchronisation distante activée", id="cfg-remote-enabled")
                     yield Select(
-                        [("NFS / dossier monté", "nfs"), ("SSH / conteneur music-sync", "container")],
+                        [
+                            ("SSH/rsync direct vers le Pi", "ssh"),
+                            ("NFS / dossier monté", "nfs"),
+                            ("Conteneur music-sync (legacy)", "container"),
+                        ],
                         id="cfg-remote-mode",
-                        value="nfs",
+                        value="ssh",
                         allow_blank=False,
                     )
                     yield Input(placeholder="Chemin distant Music", id="cfg-remote-path")
                     yield Input(placeholder="Chemin distant Archive", id="cfg-remote-archive")
-                    yield Input(placeholder="Hôte SSH (mode container)", id="cfg-remote-host")
+                    yield Input(placeholder="IP du Raspberry Pi", id="cfg-remote-host")
                     yield Input(placeholder="Utilisateur SSH", id="cfg-remote-user")
                     yield Input(placeholder="Port SSH", id="cfg-remote-port", value="2222")
                     yield Input(placeholder="Clé SSH", id="cfg-remote-key")
@@ -249,8 +253,8 @@ class MusicForgeApp(App[None]):
                 return
             host = self._input_value("cfg-remote-host")
             user = self._input_value("cfg-remote-user")
-            if mode == "container" and (not host or not user):
-                self.notify("Hôte et utilisateur SSH requis en mode container.", severity="error")
+            if mode in {"container", "ssh"} and (not host or not user):
+                self.notify("Hôte et utilisateur SSH requis en mode SSH/container.", severity="error")
                 return
             try:
                 port = int(self._input_value("cfg-remote-port") or "2222")

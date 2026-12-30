@@ -159,9 +159,13 @@ def test_tui_saves_nfs_configuration(tmp_path: Path) -> None:
         async with app.run_test() as pilot:
             await pilot.pause()
             app.query_one("#cfg-remote-enabled", Checkbox).value = True
-            app.query_one("#cfg-remote-mode", Select).value = "nfs"
-            app.query_one("#cfg-remote-path", Input).value = str(tmp_path / "pi" / "Music")
-            app.query_one("#cfg-remote-archive", Input).value = str(tmp_path / "pi" / "Archive")
+            app.query_one("#cfg-remote-mode", Select).value = "ssh"
+            app.query_one("#cfg-remote-host", Input).value = "192.168.1.50"
+            app.query_one("#cfg-remote-user", Input).value = "pi"
+            app.query_one("#cfg-remote-port", Input).value = "22"
+            app.query_one("#cfg-remote-key", Input).value = "~/.ssh/music-forge-pi"
+            app.query_one("#cfg-remote-path", Input).value = "/srv/music/Music"
+            app.query_one("#cfg-remote-archive", Input).value = "/srv/music/Archive"
             app.query_one("#cfg-navidrome-url", Input).value = "http://pi:4533"
             app.query_one("#cfg-navidrome-user", Input).value = "admin"
             app.query_one("#cfg-navidrome-password", Input).value = "secret"
@@ -172,8 +176,10 @@ def test_tui_saves_nfs_configuration(tmp_path: Path) -> None:
     settings = cli.load_settings(tmp_path)
     assert settings is not None
     assert settings.remote is not None
-    assert settings.remote.mode == "nfs"
-    assert settings.remote.path == str(tmp_path / "pi" / "Music")
+    assert settings.remote.mode == "ssh"
+    assert settings.remote.host == "192.168.1.50"
+    assert settings.remote.user == "pi"
+    assert settings.remote.path == "/srv/music/Music"
     assert settings.navidrome is not None
     password_file = Path(settings.navidrome.password_file or "")
     assert password_file.is_file()

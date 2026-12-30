@@ -148,7 +148,7 @@ def load_settings(app_dir: Path) -> Settings | None:
             user = remote_data.get("user", "")
             path = remote_data.get("path", "/music")
             archive_path = remote_data.get("archive_path", "/archive")
-            if mode == "container":
+            if mode in {"container", "ssh"}:
                 if not isinstance(host, str) or not host.strip():
                     raise ConfigError("Le champ « host » de [remote] est absent.")
                 if not isinstance(user, str) or not user.strip():
@@ -276,7 +276,7 @@ def save_settings(app_dir: Path, settings: Settings) -> None:
             f"path = {toml_string(remote.path)}\n"
             f"archive_path = {toml_string(remote.archive_path)}\n"
         )
-        if remote.mode == "container":
+        if remote.mode != "nfs":
             content += (
                 f"host = {toml_string(remote.host)}\n"
                 f"user = {toml_string(remote.user)}\n"
@@ -1301,7 +1301,7 @@ def main(argv: list[str] | None = None) -> int:
                 dry_run=args.dry_run,
                 assume_yes=args.yes,
             )
-            if code == 0 and not args.dry_run and settings.remote.mode == "nfs" and settings.navidrome is not None:
+            if code == 0 and not args.dry_run and settings.remote.mode in {"nfs", "ssh"} and settings.navidrome is not None:
                 scan_navidrome(settings.navidrome)
             return code
         report = library_db.scan(
@@ -1344,7 +1344,7 @@ def main(argv: list[str] | None = None) -> int:
                 assume_yes=args.yes,
                 bwlimit=args.bwlimit,
             )
-            if code == 0 and not args.dry_run and settings.remote.mode == "nfs" and settings.navidrome is not None:
+            if code == 0 and not args.dry_run and settings.remote.mode in {"nfs", "ssh"} and settings.navidrome is not None:
                 scan_navidrome(settings.navidrome)
             return code
         mode = "push" if args.push else ("pull" if args.pull else "sync")
@@ -1379,7 +1379,7 @@ def main(argv: list[str] | None = None) -> int:
                 database,
             )
             library_db.update_remote_scan(database, inventory.albums)
-            if settings.remote.mode == "nfs" and settings.navidrome is not None:
+            if settings.remote.mode in {"nfs", "ssh"} and settings.navidrome is not None:
                 scan_navidrome(settings.navidrome)
         return code
 

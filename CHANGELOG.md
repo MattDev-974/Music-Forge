@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.6.1
+
+- Correction : la synchronisation PC ↔ Pi se fait en **SSH/rsync direct**, sans
+  NFS.
+- `mode = "ssh"` dans `[remote]`, avec host/user/port/clé SSH.
+- Le NFS reste disponible uniquement comme mode legacy.
+- TUI Configuration : SSH direct par défaut.
+- Portainer stack toujours sans NFS : worker + WebDAV, stockage sur le Pi.
+
 ## 1.6.0
 
 - Setup simplifié : serveur uniquement en Docker/Portainer, stockage sur le Pi.
