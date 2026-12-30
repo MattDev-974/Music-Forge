@@ -1,332 +1,231 @@
 # Music Forge
 
-**Music Forge** transforme automatiquement des ZIP, dossiers ou fichiers audio
-bruts en :
+**Music Forge** transforme des ZIP, dossiers ou fichiers audio en bibliothèque
+musicale rangée, avec archives ZIP propres.
 
-1. une bibliothèque décompressée et rangée pour un serveur musical
-   (compatible Navidrome, Jellyfin, Plex, etc.) ;
-2. des archives ZIP propres.
+Deux modes :
 
-Le projet est distribué sous licence **GPL-3.0-or-later**. Il utilise
-`ffmpeg` et `ffprobe`, qui doivent être installés sur la machine.
+- **local** : PC, CLI ou TUI ;
+- **serveur Docker** : worker qui surveille un Inbox et met à jour Navidrome.
 
-## Prérequis
+Le projet est sous licence **GPL-3.0-or-later**. `ffmpeg` et `ffprobe` sont
+nécessaires.
 
-- Python **3.10 ou plus récent** (installation depuis les sources), ou une
-  version autonome fournie dans les Releases GitHub ;
-- `ffmpeg` et `ffprobe` disponibles dans le `PATH`.
-
-Installation de FFmpeg :
-
-```bash
-# Debian / Ubuntu
-sudo apt install ffmpeg
-
-# Fedora
-sudo dnf install ffmpeg
-
-# Arch Linux
-sudo pacman -S ffmpeg
-```
-
-## Installation
-
-### Installation rapide (Linux x86_64)
+## Installation client
 
 ```bash
 curl -fsSL https://github.com/MattDev-974/Music-Forge/releases/latest/download/install.sh | bash
+music-forge
 ```
 
-Le script télécharge la dernière Release, vérifie son empreinte SHA256, installe
-la commande `music-forge` dans `~/.local/bin` et conserve les données dans
-`~/.local/share/music-forge`.
+`music-forge` sans argument ouvre directement la **TUI**.
 
-- **Mise à jour** : lancez `music-forge-update` (ou relancez la même commande).
-- **Désinstallation** : ajoutez `--uninstall` (les données sont conservées) :
+Mise à jour :
+
+```bash
+music-forge-update
+```
+
+Désinstallation :
 
 ```bash
 curl -fsSL https://github.com/MattDev-974/Music-Forge/releases/latest/download/install.sh | bash -s -- --uninstall
 ```
 
-Ajoutez `--purge` pour supprimer aussi la configuration et les journaux.
-
-### Installation manuelle (version autonome)
-
-Téléchargez l'archive correspondant à l'architecture (`x86_64` ou `arm64`) et
-son fichier `.sha256` depuis les
-[Releases](https://github.com/MattDev-974/Music-Forge/releases), vérifiez
-l'archive, décompressez-la, puis lancez :
-
-```bash
-sha256sum -c MusicForge-linux-x86_64.tar.gz.sha256   # ou arm64
-tar xzf MusicForge-linux-x86_64.tar.gz
-cd MusicForge
-./MusicForge
-```
-
-FFmpeg reste nécessaire et n'est pas inclus dans l'archive.
-
-### Distribution serveur autonome
-
-Pour un serveur Linux sans Docker, téléchargez l'archive serveur :
-
-- `MusicForge-server-linux-x86_64.tar.gz`
-- `MusicForge-server-linux-arm64.tar.gz`
-
-```bash
-sha256sum -c MusicForge-server-linux-arm64.tar.gz.sha256
-tar xzf MusicForge-server-linux-arm64.tar.gz
-cd MusicForge-server
-cp config/settings.worker.example.toml config/settings.toml
-./MusicForge --watch
-```
-
-Elle contient en plus `README-server.md`, la config worker exemple, le script
-WebDAV et un exemple systemd. Guide détaillé :
-[`docs/SERVER.md`](docs/SERVER.md).
-
-### Récapitulatif des versions
-
-| Version | Public | Mode |
-|---|---|---|
-| `MusicForge-linux-x86_64.tar.gz` | PC/serveur x86_64 | local + TUI + `--watch` |
-| `MusicForge-linux-arm64.tar.gz` | Raspberry/serveur ARM64 | local + TUI + `--watch` |
-| `MusicForge-server-linux-x86_64.tar.gz` | serveur x86_64 | worker + doc serveur |
-| `MusicForge-server-linux-arm64.tar.gz` | Raspberry/serveur ARM64 | worker + doc serveur |
-| `ghcr.io/mattdev-974/music-forge-server` | Docker amd64/arm64 | worker serveur |
-| `pip install 'music-forge[tui]'` | Python | local + TUI |
-
-### Depuis les sources (recommandé pour le développement)
-
-Avec [uv](https://docs.astral.sh/uv/) :
-
-```bash
-git clone https://github.com/MattDev-974/Music-Forge.git
-cd Music-Forge
-uv sync --extra dev
-uv run music-forge --help
-```
-
-Avec `pip` :
-
-```bash
-git clone https://github.com/MattDev-974/Music-Forge.git
-cd Music-Forge
-python3 -m venv .venv
-. .venv/bin/activate
-pip install -e '.[tui]'
-music-forge --help
-```
-
-## Utilisation
-
-```bash
-music-forge                    # traitement normal
-music-forge --ui               # interface texte interactive
-music-forge --dry-run          # simulation, aucune modification
-music-forge --configure        # modifier les trois dossiers
-music-forge --show-config      # afficher la configuration
-music-forge --scan-library     # mettre à jour l'index SQLite
-music-forge --list-albums      # lister les albums indexés
-music-forge --status           # résumé de la bibliothèque
-music-forge --doctor           # diagnostic de l'installation
-music-forge --watch            # surveiller l'Inbox (worker)
-music-forge --watch-once       # traiter l'Inbox une fois
-music-forge --keep-input       # conserver sans demander quoi faire
-music-forge --delete-input     # supprimer après réussite, sans demander
-music-forge --quarantine-errors
-music-forge --rebuild-archives
-music-forge --verify-archives
-music-forge --cover-policy majority|first|largest|none
-music-forge --version
-music-forge --help
-```
-
-### Premier lancement
-
-Au premier lancement, trois dossiers sont demandés avec le sélecteur du système
-(ou une saisie texte si l'interface graphique est indisponible) :
-
-1. dossier contenant les ZIP d'entrée ;
-2. bibliothèque musicale de destination ;
-3. dossier des archives ZIP propres.
-
-Les choix sont enregistrés dans `config/settings.toml` :
-
-- dans le dépôt, à la racine du projet ;
-- pour une installation `pip`, dans
-  `~/.local/share/music-forge/config/settings.toml` (ou `$XDG_DATA_HOME/music-forge`).
-
-Le dossier de travail peut être forcé avec la variable
-`MUSIC_FORGE_APP_DIR` (`NMF_APP_DIR` reste accepté pour compatibilité).
-
-### Gestion des ZIP d'entrée
-
-Après un traitement réussi, le programme demande ce qu'il faut faire des ZIP :
+## Architecture simple
 
 ```text
-[1] Déplacer vers Input/Traites (recommandé)
-[2] Supprimer définitivement
-[3] Laisser et marquer comme déjà traités
-[4] Laisser sans marquer
+Téléphone ──WebDAV──► Raspberry Pi /srv/music/Inbox
+Raspberry Pi
+  ├── music-forge-worker (Docker)
+  │     ├── trie vers /srv/music/Music
+  │     ├── archives vers /srv/music/Archive
+  │     └── scan Navidrome via API
+  ├── music-webdav (Docker)
+  └── Navidrome
+
+PC
+  ├── copie locale
+  ├── monte /srv/music en NFS
+  └── synchronise via la TUI
 ```
 
-Le choix par défaut est le déplacement vers `Traites/`, ce qui évite toute
-suppression tout en retirant les ZIP de la file d'entrée. Le dossier `Traites/`
-est ignoré aux lancements suivants.
+Pas de NAS, pas de `music-sync`, pas de fichiers de config sur le serveur.
 
-Le choix `[3]` conserve les ZIP dans `Input/` et les inscrit dans
-`config/processed_zips.tsv`.
+## Serveur Raspberry Pi
 
-En cas d'échec, le ZIP d'entrée n'est jamais déplacé ni supprimé.
+### 1. Stockage et NFS
 
-### Sources non-ZIP
-
-L’entrée peut contenir :
-
-- des fichiers `.zip` ;
-- un dossier d’album ;
-- un dossier contenant plusieurs albums ;
-- des fichiers audio isolés.
-
-Les albums sont regroupés par tags. Si `ALBUM` ou `ALBUMARTIST` manque, Music
-Forge déduit les valeurs depuis l’arborescence (`Artiste/Album`, `CD1`, etc.).
-
-Si aucun `cover.png` n’est présent, les pochettes intégrées des pistes sont
-comparées par empreinte : la pochette majoritaire est utilisée. En cas d’égalité,
-la plus grande gagne. Politique modifiable avec `--cover-policy`.
-
-### Interface texte
+Sur le Pi :
 
 ```bash
-music-forge --ui
+sudo apt update
+sudo apt install -y nfs-kernel-server
+sudo mkdir -p /srv/music/{Inbox,Music,Archive,.music-forge}
+sudo chown -R 1000:1000 /srv/music
 ```
 
-La TUI permet de :
+`/etc/exports` :
 
-- scanner la bibliothèque ;
-- consulter les albums et les entrées ;
-- importer les nouvelles entrées ;
-- reconstruire les archives ;
-- vérifier bibliothèque et archives ;
-- suivre l’avancement dans le journal.
+```text
+/srv/music 192.168.1.20(rw,sync,no_subtree_check,all_squash,anonuid=1000,anongid=1000)
+```
 
-Raccourcis : `a` archive l’album sélectionné, `A` toutes les archives,
-`v` vérifie l’album sélectionné, `V` toute la bibliothèque, `r` scanne,
-`i` importe.
+Remplace l’IP par celle du PC. Ajoute une ligne par PC. `all_squash` évite les
+problèmes d’UID entre les PC.
 
-### Synchronisation distante (optionnelle)
+```bash
+sudo exportfs -ra
+```
 
-Le mode local reste le comportement par défaut. Pour envoyer la bibliothèque
-vers un serveur Navidrome, utilisez le conteneur `music-sync` fourni dans
-[`docker/music-sync/`](docker/music-sync/README.md). Prérequis locaux :
-`rsync`, `ssh` et une clé SSH dédiée.
+### 2. Stack Portainer
 
-Configuration minimale dans `config/settings.toml` :
+Créer une stack avec [`docker/portainer-stack.yml`](docker/portainer-stack.yml)
+et ces variables :
+
+```text
+NAVIDROME_URL=http://192.168.1.50:4533
+NAVIDROME_USER=admin
+NAVIDROME_PASSWORD=mot-de-passe-admin
+WEBDAV_USER=music
+WEBDAV_PASS=mot-de-passe-webdav
+```
+
+La stack contient :
+
+- `music-forge-worker` : traitement automatique de l’Inbox ;
+- `music-webdav` : dépôt WebDAV pour le téléphone.
+
+Pas de `settings.toml` : tout est configuré par les variables d’environnement.
+
+### 3. Navidrome
+
+Navidrome doit lire le même dossier :
+
+```yaml
+volumes:
+  - /srv/music/Music:/music:ro
+```
+
+Redémarrer Navidrome après modification.
+
+## Client PC
+
+### Monter le Pi en NFS
+
+```bash
+sudo apt install -y nfs-common rsync
+sudo mkdir -p /mnt/pi
+sudo mount -t nfs 192.168.1.50:/srv/music /mnt/pi
+```
+
+Pour rendre le montage permanent, ajouter dans `/etc/fstab` :
+
+```text
+192.168.1.50:/srv/music /mnt/pi nfs rw,nofail 0 0
+```
+
+### Configurer la TUI
+
+Lancer :
+
+```bash
+music-forge
+```
+
+Onglet **Configuration** :
+
+- dossiers locaux ;
+- **mode distant : NFS** ;
+- chemin Music : `/mnt/pi/Music` ;
+- chemin Archive : `/mnt/pi/Archive` ;
+- URL Navidrome : `http://192.168.1.50:4533` ;
+- utilisateur admin ;
+- mot de passe admin ;
+- **Enregistrer**.
+
+Équivalent dans `config/settings.toml` :
 
 ```toml
 [remote]
 enabled = true
-host = "monserveur"
-user = "sync"
-port = 2222
-path = "/music"
-archive_path = "/archive"
-ssh_key = "~/.ssh/music-forge-sync"
+mode = "nfs"
+path = "/mnt/pi/Music"
+archive_path = "/mnt/pi/Archive"
 delete = false
-scan_mode = "container"
+
+[navidrome]
+url = "http://192.168.1.50:4533"
+user = "admin"
+password_file = "/home/moi/.local/share/music-forge/config/navidrome_password"
 ```
 
-Commandes :
-
-```bash
-music-forge --remote-scan          # inventaire musique + archives distantes
-music-forge --push                 # PC → serveur
-music-forge --pull                 # serveur → PC
-music-forge --sync                 # bidirectionnel
-music-forge --push --dry-run       # simulation
-music-forge --sync --conflict ask  # conflits : demander/ignorer
-music-forge --sync --bwlimit 10M   # limite de bande passante
-music-forge --sync --sync-delete --yes  # miroir, confirmation explicite
-music-forge --remote-delete "Artiste/Album"  # suppression distante, double confirmation
-```
+### Synchroniser
 
 Dans la TUI :
-- `y` scanne la bibliothèque distante ;
-- `u` envoie l’album local sélectionné ;
-- `U` envoie tous les albums/archives locaux ;
-- `l` récupère tout depuis le serveur ;
-- `s` synchronise dans les deux sens ;
-- `d` supprime l’album distant sélectionné (double confirmation) ;
-- `A`/`V` archivent/vérifient toute la bibliothèque.
 
-L’upload n’est jamais automatique après un import : il reste une action
-explicite.
+- `u` : envoyer l’album sélectionné ;
+- `U` : envoyer tous les albums/archives locales ;
+- `l` : récupérer depuis le Pi ;
+- `s` : synchronisation bidirectionnelle ;
+- `y` : scanner le Pi ;
+- `n` : rafraîchir Navidrome ;
+- `d` : supprimer un album distant.
 
-### Serveur worker + WebDAV
-
-Pour un serveur toujours allumé (Raspberry Pi + NAS NFS) avec dépôt WebDAV
-depuis le téléphone et traitement automatique de l’Inbox :
-
-- guide Docker : [`docker/music-forge-worker/README.md`](docker/music-forge-worker/README.md)
-- guide dossier autonome : [`docs/SERVER.md`](docs/SERVER.md)
-- pile Compose : [`docker/compose.server.example.yml`](docker/compose.server.example.yml)
-- image Docker multi-arch : `ghcr.io/mattdev-974/music-forge-server`
-- dossier autonome Linux `x86_64` et `arm64` dans les Releases.
-
-Le worker peut aussi être lancé sans Docker :
+En CLI :
 
 ```bash
-music-forge --watch
+music-forge --remote-scan
+music-forge --push --dry-run
+music-forge --push
+music-forge --pull
+music-forge --sync
+music-forge --refresh-navidrome
 ```
 
-### Diagnostic
+Les suppressions ne sont pas propagées par défaut. En cas de conflit, la TUI
+ignore et la CLI demande.
 
-```bash
-music-forge --doctor
-```
+## Téléphone
 
-Vérifie la configuration, les dossiers, l’espace disque, FFmpeg/ffprobe,
-l’index SQLite et la disponibilité de la TUI.
-
-### Index de bibliothèque
-
-`music-forge --scan-library` construit un index SQLite reconstructible dans
-`library.db` (albums, pistes, archives, entrées). `--list-albums` et `--status`
-affichent son contenu. `--scan-library --deep` vérifie le contenu réel des
-archives.
-
-## Organisation produite
+WebDAV :
 
 ```text
-<music_dir>/<Album Artist>/<Album>/<NN - Titre>.<ext>
-<music_dir>/<Album Artist>/<Album>/CD1/...
-<archive_dir>/<Album Artist> - <Album>.zip
+http://192.168.1.50:8080
 ```
 
-Le ZIP propre contient un dossier racine au nom de l'album et utilise la
-compression `Stored` (les fichiers audio sont déjà compressés).
+- utilisateur : `WEBDAV_USER`
+- mot de passe : `WEBDAV_PASS`
 
-Les archives sont regroupées à la racine de `Archive/` sous la forme
-`<nom du dossier artiste> - <nom du dossier album>.zip`, sans sous-dossier par
-artiste. Le nom d'artiste utilisé est celui du dossier existant dans la
-bibliothèque.
+Dépose les ZIP/albums dans le dossier. Le worker les déplace vers `Traites` et
+met à jour `Music`/`Archive`.
 
-## Formats
+## Utilisation locale
+
+```bash
+music-forge                    # TUI
+music-forge --ui               # TUI explicite
+music-forge --dry-run          # simulation
+music-forge --configure        # configurer les dossiers
+music-forge --watch            # worker local
+music-forge --watch-once
+music-forge --scan-library
+music-forge --list-albums
+music-forge --status
+music-forge --doctor
+music-forge --version
+```
+
+## Formats et tags
 
 - FLAC, Opus, Ogg/Vorbis, MP3, AAC/M4A : copiés sans réencodage ;
 - ALAC : copié par défaut, converti en FLAC avec `--alac-to-flac` ;
-- WAV/AIFF : convertis en FLAC sans changement de fréquence ;
+- WAV/AIFF : convertis en FLAC ;
 - APE/WavPack/TTA : convertis en FLAC ;
 - WMA/MPC/DSD/MKA : refusés par défaut ;
-- conversion lossy → FLAC uniquement avec `--convert-lossy-to-flac`.
+- lossy → FLAC : `--convert-lossy-to-flac`.
 
-Les pochettes, PDF et fichiers `.lrc` sont conservés. Les albums multi-disques
-utilisent `CD1`, `CD2`, etc.
-
-### Tags conservés
-
-Par défaut, seuls ces tags sont conservés dans les fichiers produits :
+Tags conservés par défaut :
 
 ```text
 title, artist, album, albumartist,
@@ -334,28 +233,11 @@ tracknumber, tracktotal, discnumber, disctotal,
 date, genre, composer
 ```
 
-Les autres tags (copyright, ISRC, label, barcode, commentaires techniques, etc.)
-sont supprimés. Les pochettes et les paroles sont conservées.
-
-La liste est modifiable dans `config/settings.toml` :
+Modifiable dans `config/settings.toml` :
 
 ```toml
 [tags]
 keep = ["title", "artist", "album", "albumartist", "tracknumber", "date", "genre", "composer"]
-```
-
-Utilisez les noms de tags Vorbis/FLAC (`title`, `artist`, `albumartist`,
-`tracknumber`, `discnumber`, `date`, `genre`, `composer`, `comment`,
-`copyright`, `isrc`, `label`, `barcode`, etc.).
-
-## Dossiers de travail
-
-```text
-config/settings.toml     configuration locale (ignorée par Git)
-library.db               index SQLite reconstructible (ignoré par Git)
-temp/                    traitements temporaires
-logs/                    rapports (ignorés par Git)
-quarantine/              ZIP en erreur (input/, reports/, recovery/)
 ```
 
 ## Développement
@@ -365,46 +247,30 @@ uv sync --extra dev
 uv run ruff check .
 uv run pytest
 uv run music-forge --help
-uv run music-forge --ui
 ```
 
-Construction d'un exécutable Linux :
+Build local :
 
 ```bash
 ./scripts/build.sh
 ```
 
-Le résultat est placé dans `dist/MusicForge/`. Le script utilise PyInstaller et
-nécessite que `ffmpeg` soit installé sur la machine de build pour les tests,
-mais ne l'embarque pas.
-
-Publier une nouvelle version :
-
-1. modifier `__version__` dans `src/music_forge/__init__.py` ;
-2. commiter le changement ;
-3. lancer :
+Release :
 
 ```bash
 ./scripts/release.sh
 ```
 
-Par défaut, le script crée et pousse le tag `vX.Y.Z` ; GitHub Actions construit
-et publie la Release avec l'archive, le `.sha256` et `install.sh`. Pour publier
-depuis la machine locale :
+La CI publique :
 
-```bash
-./scripts/release.sh --local
-```
+- tests Python 3.10 → 3.14 ;
+- test d’intégration FFmpeg ;
+- build Docker multi-arch ;
+- archives Linux `x86_64` et `arm64` ;
+- image `ghcr.io/mattdev-974/music-forge-server`.
 
-Les utilisateurs reçoivent la mise à jour en relançant `install.sh` ou
-`music-forge-update`.
-
-## Licence et composants tiers
+## Licence
 
 - Music Forge : GPL-3.0-or-later, voir [`LICENSE`](LICENSE).
-- Inventaire des dépendances et licences :
-  [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md).
-- Historique des versions : [`CHANGELOG.md`](CHANGELOG.md).
-
-Les noms de fichiers musicaux, les rapports et la configuration locale ne sont
-jamais versionnés.
+- Dépendances : [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md).
+- Historique : [`CHANGELOG.md`](CHANGELOG.md).

@@ -172,3 +172,28 @@ def test_sync_conflict_skip_does_nothing(tmp_path: Path, monkeypatch) -> None:
 
     assert code == 0
     assert calls == []
+
+
+def test_nfs_scan_lock_and_delete(tmp_path: Path) -> None:
+    import music_forge.remote as remote_mod
+
+    music = tmp_path / "pi" / "Music"
+    archive = tmp_path / "pi" / "Archive"
+    album = music / "Artiste" / "Album"
+    album.mkdir(parents=True)
+    archive.mkdir(parents=True)
+    (archive / "Album.zip").write_bytes(b"zip")
+    remote = RemoteSettings(mode="nfs", path=str(music), archive_path=str(archive))
+
+    inventory = remote_mod.run_remote_scan(remote)
+    assert inventory is not None
+    assert inventory.albums == ["Artiste/Album"]
+    assert inventory.archives == ["Album.zip"]
+
+    with remote_mod.remote_lock(remote) as acquired:
+        assert acquired is True
+        assert (music / ".music-forge.lock").is_dir()
+    assert not (music / ".music-forge.lock").exists()
+
+    assert remote_mod.delete_album(remote, "Artiste/Album", assume_yes=True, use_lock=False) == 0
+    assert not album.exists()

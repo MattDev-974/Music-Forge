@@ -16,8 +16,6 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
       - run: bash -n install.sh
-      - run: bash -n scripts/package-server.sh
-      - run: sh -n scripts/start-webdav.sh
       - run: set -e; for f in docker/music-sync/*.sh docker/music-sync/music-sync-shell; do sh -n "$f"; done
       - run: uv sync --extra dev --python ${{ matrix.python-version }}
       - run: uv run --no-sync ruff check .
@@ -46,13 +44,11 @@ jobs:
       - run: docker run --rm music-forge-worker:test --version
       - name: Worker smoke test
         run: |
-          mkdir -p /tmp/mf/input /tmp/mf/music /tmp/mf/archive /tmp/mf/data/config
-          cat > /tmp/mf/data/config/settings.toml <<'EOF'
-          version = 1
-
-          [paths]
-          input_dir = "/srv/music/input"
-          music_dir = "/srv/music/music"
-          archive_dir = "/srv/music/archive"
-          EOF
-          docker run --rm --user "$(id -u):$(id -g)"             -v /tmp/mf:/srv/music             -e MUSIC_FORGE_APP_DIR=/srv/music/data             music-forge-worker:test --watch-once --watch-stability 0
+          mkdir -p /tmp/mf/input /tmp/mf/music /tmp/mf/archive /tmp/mf/data
+          docker run --rm --user "$(id -u):$(id -g)" \
+            -v /tmp/mf:/srv/music \
+            -e MUSIC_FORGE_APP_DIR=/srv/music/data \
+            -e MUSIC_FORGE_INPUT_DIR=/srv/music/input \
+            -e MUSIC_FORGE_MUSIC_DIR=/srv/music/music \
+            -e MUSIC_FORGE_ARCHIVE_DIR=/srv/music/archive \
+            music-forge-worker:test --watch-once --watch-stability 0

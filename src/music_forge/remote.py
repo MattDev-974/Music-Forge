@@ -15,21 +15,25 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
+from .lock import library_lock
+
 SCAN_MODES = {"container", "none"}
+REMOTE_MODES = {"container", "nfs"}
 SYNC_MODES = {"push", "pull", "sync"}
 CONFLICT_MODES = {"ask", "skip", "push", "pull"}
 
 
 @dataclass
 class RemoteSettings:
-    host: str
-    user: str
+    host: str = ""
+    user: str = ""
     path: str = "/music"
     archive_path: str = "/archive"
     port: int = 2222
     ssh_key: str | None = None
     delete: bool = False
     scan_mode: str = "container"
+    mode: str = "container"
 
     @property
     def target(self) -> str:
@@ -71,6 +75,29 @@ def ssh_command(remote: RemoteSettings, command: str) -> list[str]:
     return ssh_base(remote) + [remote.target, command]
 
 
+def _rsync_local(
+    dry_run: bool = False,
+    delete: bool = False,
+    bwlimit: str | None = None,
+) -> list[str]:
+    command = [
+        "rsync",
+        "-rlptD",
+        "-s",
+        "--partial",
+        "--human-readable",
+        "--info=progress2",
+        "--chmod=D755,F644",
+    ]
+    if dry_run:
+        command.append("--dry-run")
+    if delete:
+        command.append("--delete")
+    if bwlimit:
+        command += ["--bwlimit", bwlimit]
+    return command
+
+
 def _rsync_base(
     remote: RemoteSettings,
     dry_run: bool = False,
@@ -107,6 +134,17 @@ def rsync_push(
     delete: bool = False,
     bwlimit: str | None = None,
 ) -> list[str]:
+    if remote.mode == "nfs":
+        destination = Path(remote_path)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        if is_dir:
+            destination.mkdir(parents=True, exist_ok=True)
+        source = str(local_path.resolve())
+        target = str(destination.resolve())
+        if is_dir:
+            source += "/"
+            target += "/"
+        return _rsync_local(dry_run, delete, bwlimit) + [source, target]
     source = str(local_path.resolve())
     destination = f"{remote.target}:{remote_path.rstrip('/')}"
     if is_dir:
@@ -124,6 +162,14 @@ def rsync_pull(
     delete: bool = False,
     bwlimit: str | None = None,
 ) -> list[str]:
+    if remote.mode == "nfs":
+        source = str(Path(remote_path).resolve())
+        destination = str(local_path.resolve())
+        if is_dir:
+            source += "/"
+            destination += "/"
+        local_path.parent.mkdir(parents=True, exist_ok=True)
+        return _rsync_local(dry_run, delete, bwlimit) + [source, destination]
     source = f"{remote.target}:{remote_path.rstrip('/')}"
     destination = str(local_path.resolve())
     if is_dir:
@@ -142,24 +188,37 @@ def rsync_differs(
     is_dir: bool = True,
 ) -> bool | None:
     """True si local et distant diffèrent, False si identiques, None si erreur."""
-    ssh = shlex.join(ssh_base(remote))
     source = str(local_path.resolve())
-    destination = f"{remote.target}:{remote_path.rstrip('/')}"
+    if remote.mode == "nfs":
+        destination = str(Path(remote_path).resolve())
+        command = [
+            "rsync",
+            "-rlptD",
+            "-s",
+            "-n",
+            "-i",
+            "--itemize-changes",
+            source,
+            destination,
+        ]
+    else:
+        ssh = shlex.join(ssh_base(remote))
+        destination = f"{remote.target}:{remote_path.rstrip('/')}"
+        command = [
+            "rsync",
+            "-rlptD",
+            "-s",
+            "-n",
+            "-i",
+            "--itemize-changes",
+            "-e",
+            ssh,
+            source,
+            destination,
+        ]
     if is_dir:
-        source += "/"
-        destination += "/"
-    command = [
-        "rsync",
-        "-rlptD",
-        "-s",
-        "-n",
-        "-i",
-        "--itemize-changes",
-        "-e",
-        ssh,
-        source,
-        destination,
-    ]
+        command[-2] += "/"
+        command[-1] += "/"
     try:
         result = subprocess.run(command, capture_output=True, text=True, check=False)
     except OSError:
@@ -210,7 +269,32 @@ def _relative_paths(output: str, root: str, only_top_level: bool = False) -> lis
     return paths
 
 
+def _scan_nfs(remote: RemoteSettings) -> RemoteInventory | None:
+    music = Path(remote.path)
+    archive = Path(remote.archive_path)
+    if not music.is_dir():
+        print(f"[ERREUR] Bibliothèque distante introuvable : {music}")
+        return None
+    albums: list[str] = []
+    try:
+        for artist_dir in sorted(music.iterdir(), key=lambda item: item.name.lower()):
+            if not artist_dir.is_dir() or artist_dir.name.startswith("."):
+                continue
+            for album_dir in sorted(artist_dir.iterdir(), key=lambda item: item.name.lower()):
+                if album_dir.is_dir() and not album_dir.name.startswith("."):
+                    albums.append(f"{artist_dir.name}/{album_dir.name}")
+    except OSError as exc:
+        print(f"[ERREUR] Scan local distant impossible : {exc}")
+        return None
+    archives: list[str] = []
+    if archive.is_dir():
+        archives = sorted(path.name for path in archive.glob("*.zip") if path.is_file())
+    return RemoteInventory(albums=albums, archives=archives)
+
+
 def run_remote_scan(remote: RemoteSettings) -> RemoteInventory | None:
+    if remote.mode == "nfs":
+        return _scan_nfs(remote)
     result = _capture(remote_scan_command(remote))
     if result is None or result.returncode != 0:
         if result is not None:
@@ -232,7 +316,11 @@ def run_remote_scan(remote: RemoteSettings) -> RemoteInventory | None:
 
 @contextmanager
 def remote_lock(remote: RemoteSettings, owner: str | None = None):
-    """Verrou distant partagé avec le worker (via le conteneur music-sync)."""
+    """Verrou distant partagé avec le worker."""
+    if remote.mode == "nfs":
+        with library_lock(Path(remote.path), ".music-forge.lock") as acquired:
+            yield acquired
+        return
     owner = owner or f"pc:{socket.gethostname()}:{os.getpid()}"
     encoded = base64.b64encode(owner.encode("utf-8")).decode("ascii")
     lock = ssh_command(remote, f"lock {encoded}")
@@ -255,6 +343,8 @@ def remote_lock(remote: RemoteSettings, owner: str | None = None):
 
 def remote_lock_active(remote: RemoteSettings) -> bool | None:
     """True si le worker tient le verrou distant, None si vérification impossible."""
+    if remote.mode == "nfs":
+        return (Path(remote.path) / ".music-forge.lock").exists()
     command = ssh_command(
         remote,
         f"find {shlex.quote(remote.path.rstrip('/') or '/')} -maxdepth 1 -name .music-forge.lock -print",
@@ -301,6 +391,28 @@ def _delete_album(
         except EOFError:
             print("Suppression annulée.")
             return 0
+    if remote.mode == "nfs":
+        target = Path(remote.path) / relative
+        if dry_run:
+            print(f"Simulation : suppression de {target}")
+            return 0
+        if not target.is_dir():
+            print(f"[ERREUR] Album distant introuvable : {target}")
+            return 1
+        try:
+            shutil.rmtree(target)
+        except OSError as exc:
+            print(f"[ERREUR] Suppression impossible : {exc}")
+            return 1
+        if db_path is not None and db_path.is_file():
+            try:
+                from .library import db as library_db
+
+                library_db.remove_remote_album(db_path, relative)
+            except Exception:
+                pass
+        print(f"Album distant supprimé : {relative}")
+        return 0
     command = delete_album_command(remote, relative)
     print(f"$ {shlex.join(command)}")
     if dry_run:
@@ -332,7 +444,7 @@ def _delete_album(
 
 
 def scan_command(remote: RemoteSettings) -> list[str] | None:
-    if remote.scan_mode == "none":
+    if remote.mode == "nfs" or remote.scan_mode == "none":
         return None
     return ssh_command(remote, "scan")
 

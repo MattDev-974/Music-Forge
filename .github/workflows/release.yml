@@ -19,15 +19,12 @@ jobs:
       - run: ./scripts/build.sh
       - run: tar -czf MusicForge-linux-x86_64.tar.gz -C dist MusicForge
       - run: sha256sum MusicForge-linux-x86_64.tar.gz > MusicForge-linux-x86_64.tar.gz.sha256
-      - run: chmod +x scripts/package-server.sh && ./scripts/package-server.sh x86_64
       - uses: actions/upload-artifact@v4
         with:
           name: release-x86_64
           path: |
             MusicForge-linux-x86_64.tar.gz
             MusicForge-linux-x86_64.tar.gz.sha256
-            MusicForge-server-linux-x86_64.tar.gz
-            MusicForge-server-linux-x86_64.tar.gz.sha256
 
   build-arm64:
     runs-on: ubuntu-latest
@@ -47,24 +44,19 @@ jobs:
                 --add-data "config/settings.example.toml:config" \
                 packaging/entrypoint.py
               cp LICENSE THIRD_PARTY_LICENSES.md README.md CHANGELOG.md dist/MusicForge/
-              mkdir -p dist/MusicForge/config dist/MusicForge/scripts
+              mkdir -p dist/MusicForge/config
               cp config/settings.example.toml dist/MusicForge/config/settings.example.toml
-              cp scripts/start-webdav.sh dist/MusicForge/scripts/start-webdav.sh
               ./dist/MusicForge/MusicForge --version
             '
           sudo chown -R "$(id -u):$(id -g)" build dist
           tar -czf MusicForge-linux-arm64.tar.gz -C dist MusicForge
           sha256sum MusicForge-linux-arm64.tar.gz > MusicForge-linux-arm64.tar.gz.sha256
-          chmod +x scripts/package-server.sh
-          ./scripts/package-server.sh arm64
       - uses: actions/upload-artifact@v4
         with:
           name: release-arm64
           path: |
             MusicForge-linux-arm64.tar.gz
             MusicForge-linux-arm64.tar.gz.sha256
-            MusicForge-server-linux-arm64.tar.gz
-            MusicForge-server-linux-arm64.tar.gz.sha256
 
   publish:
     needs: [build-x86_64, build-arm64]
@@ -84,10 +76,6 @@ jobs:
             MusicForge-linux-x86_64.tar.gz.sha256
             MusicForge-linux-arm64.tar.gz
             MusicForge-linux-arm64.tar.gz.sha256
-            MusicForge-server-linux-x86_64.tar.gz
-            MusicForge-server-linux-x86_64.tar.gz.sha256
-            MusicForge-server-linux-arm64.tar.gz
-            MusicForge-server-linux-arm64.tar.gz.sha256
             install.sh
 
   docker:

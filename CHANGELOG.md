@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.6.0
+
+- Setup simplifié : serveur uniquement en Docker/Portainer, stockage sur le Pi.
+- Stack Portainer avec `music-forge-server` + WebDAV, sans NAS ni `music-sync`.
+- Configuration du worker par variables d'environnement.
+- Mode de synchronisation `nfs` : Music Forge synchronise via un dossier Pi
+  monté en NFS.
+- `music-forge` sans argument ouvre directement la TUI.
+- Onglet Configuration dans la TUI : dossiers, NFS, Navidrome, mot de passe.
+- Rafraîchissement Navidrome depuis la TUI (`n`) ou `--refresh-navidrome`.
+- Suppression des distributions serveur autonomes et de la doc NAS/Docker
+  obsolète.
+- README simplifié.
+
 ## 1.5.2
 
 - Distribution serveur autonome `MusicForge-server-linux-x86_64` et `arm64`.

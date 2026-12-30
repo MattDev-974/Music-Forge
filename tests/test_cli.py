@@ -196,3 +196,16 @@ def test_save_settings_roundtrip_navidrome(tmp_path: Path) -> None:
     loaded = cli.load_settings(tmp_path)
     assert loaded is not None
     assert loaded.navidrome == nav
+
+
+def test_settings_from_env(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("MUSIC_FORGE_INPUT_DIR", str(tmp_path / "input"))
+    monkeypatch.setenv("MUSIC_FORGE_MUSIC_DIR", str(tmp_path / "music"))
+    monkeypatch.setenv("MUSIC_FORGE_ARCHIVE_DIR", str(tmp_path / "archive"))
+    monkeypatch.setenv("MUSIC_FORGE_NAVIDROME_URL", "http://pi:4533")
+    monkeypatch.setenv("MUSIC_FORGE_NAVIDROME_USER", "admin")
+    settings = cli.settings_from_env()
+    assert settings is not None
+    assert settings.input_dir == (tmp_path / "input").resolve()
+    assert settings.navidrome is not None
+    assert settings.navidrome.url == "http://pi:4533"

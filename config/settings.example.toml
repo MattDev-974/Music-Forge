@@ -26,16 +26,20 @@ keep = [
 ]
 
 [remote]
-# Synchronisation optionnelle vers un conteneur music-sync.
+# Synchronisation optionnelle.
+# mode = "nfs"      : chemins montés depuis le Raspberry Pi
+# mode = "container": SSH/rsync vers le conteneur music-sync
 enabled = false
-host = "monserveur"
-user = "sync"
-port = 2222
-path = "/music"
-archive_path = "/archive"
-ssh_key = "~/.ssh/music-forge-sync"
+mode = "nfs"
+path = "/mnt/pi/Music"
+archive_path = "/mnt/pi/Archive"
+# Pour le mode container uniquement :
+# host = "monserveur"
+# user = "sync"
+# port = 2222
+# ssh_key = "~/.ssh/music-forge-sync"
 delete = false
-scan_mode = "container"   # container | none
+scan_mode = "none"
 
 [navidrome]
 # Utilisé par le worker ou pour déclencher un scan après import.

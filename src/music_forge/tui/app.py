@@ -10,9 +10,22 @@ from pathlib import Path
 
 from textual import work
 from textual.app import App, ComposeResult
-from textual.containers import Container, Horizontal
+from textual.containers import Container, Horizontal, VerticalScroll
 from textual.screen import ModalScreen
-from textual.widgets import Button, DataTable, Footer, Header, RichLog, Static, TabbedContent, TabPane
+from textual.widgets import (
+    Button,
+    Checkbox,
+    DataTable,
+    Footer,
+    Header,
+    Input,
+    Label,
+    RichLog,
+    Select,
+    Static,
+    TabbedContent,
+    TabPane,
+)
 
 from .. import cli
 from ..library import db as library_db
@@ -55,6 +68,10 @@ class MusicForgeApp(App[None]):
     #dashboard { padding: 1 2; height: 1fr; }
     #albums-table, #remote-table, #transfers-table, #inputs-table { height: 1fr; }
     #log-view { height: 1fr; }
+    #config-form { padding: 1 2; }
+    #config-form Input, #config-form Select { width: 100%; margin-bottom: 1; }
+    #config-form .section { margin-top: 1; text-style: bold; }
+    #config-save { margin-top: 1; }
     #confirm-box {
         width: 60; height: auto; padding: 1 2;
         border: thick $accent; background: $surface;
@@ -71,6 +88,7 @@ class MusicForgeApp(App[None]):
         ("l", "pull_all", "Récupérer tout"),
         ("s", "sync_both", "Synchroniser"),
         ("y", "remote_refresh", "Scanner le distant"),
+        ("n", "refresh_navidrome", "Scan Navidrome"),
         ("d", "delete_remote", "Supprimer du distant"),
         ("a", "archive", "Archiver l'album"),
         ("A", "archive_all", "Archiver tout"),
@@ -104,6 +122,31 @@ class MusicForgeApp(App[None]):
                 yield DataTable(id="transfers-table", cursor_type="row", zebra_stripes=True)
             with TabPane("Entrées", id="inputs"):
                 yield DataTable(id="inputs-table", cursor_type="row", zebra_stripes=True)
+            with TabPane("Configuration", id="config"):
+                with VerticalScroll(id="config-form"):
+                    yield Label("Dossiers locaux", classes="section")
+                    yield Input(placeholder="Dossier d'entrée", id="cfg-input-dir")
+                    yield Input(placeholder="Bibliothèque musicale locale", id="cfg-music-dir")
+                    yield Input(placeholder="Archives locales", id="cfg-archive-dir")
+                    yield Label("Distant", classes="section")
+                    yield Checkbox("Synchronisation distante activée", id="cfg-remote-enabled")
+                    yield Select(
+                        [("NFS / dossier monté", "nfs"), ("SSH / conteneur music-sync", "container")],
+                        id="cfg-remote-mode",
+                        value="nfs",
+                        allow_blank=False,
+                    )
+                    yield Input(placeholder="Chemin distant Music", id="cfg-remote-path")
+                    yield Input(placeholder="Chemin distant Archive", id="cfg-remote-archive")
+                    yield Input(placeholder="Hôte SSH (mode container)", id="cfg-remote-host")
+                    yield Input(placeholder="Utilisateur SSH", id="cfg-remote-user")
+                    yield Input(placeholder="Port SSH", id="cfg-remote-port", value="2222")
+                    yield Input(placeholder="Clé SSH", id="cfg-remote-key")
+                    yield Label("Navidrome API", classes="section")
+                    yield Input(placeholder="http://192.168.1.50:4533", id="cfg-navidrome-url")
+                    yield Input(placeholder="Utilisateur admin", id="cfg-navidrome-user")
+                    yield Input(placeholder="Mot de passe (laisser vide pour conserver)", id="cfg-navidrome-password", password=True)
+                    yield Button("Enregistrer", id="config-save", variant="primary")
             with TabPane("Journal", id="log"):
                 yield RichLog(id="log-view", wrap=True, highlight=False, markup=False)
         yield Footer()
@@ -122,6 +165,7 @@ class MusicForgeApp(App[None]):
             "Chemin", "Type", "Taille", "Statut"
         )
         self.load_settings()
+        self.fill_config_form()
         self.load_index()
         if self.settings and (self.auto_scan or not self.database.is_file()):
             self.scan_library()
@@ -133,10 +177,149 @@ class MusicForgeApp(App[None]):
             self.settings = None
             self.log_line(f"[ERREUR] {exc}")
         if self.settings is None:
+            self.settings = cli.settings_from_env()
+        if self.settings is None:
             self.log_line(
-                f"Aucune configuration : {cli.config_path(self.app_dir)}. "
-                f"Lancez « {cli.APP_SHORT} --configure »."
+                "Aucune configuration : ouvrez l'onglet Configuration pour la créer."
             )
+
+    def fill_config_form(self) -> None:
+        settings = self.settings
+        if settings is None:
+            return
+
+        def set_input(widget_id: str, value: object) -> None:
+            try:
+                self.query_one(f"#{widget_id}", Input).value = "" if value is None else str(value)
+            except Exception:
+                pass
+
+        set_input("cfg-input-dir", settings.input_dir)
+        set_input("cfg-music-dir", settings.music_dir)
+        set_input("cfg-archive-dir", settings.archive_dir)
+        remote = settings.remote
+        try:
+            self.query_one("#cfg-remote-enabled", Checkbox).value = remote is not None
+        except Exception:
+            pass
+        if remote is not None:
+            try:
+                self.query_one("#cfg-remote-mode", Select).value = remote.mode
+            except Exception:
+                pass
+            set_input("cfg-remote-path", remote.path)
+            set_input("cfg-remote-archive", remote.archive_path)
+            set_input("cfg-remote-host", remote.host)
+            set_input("cfg-remote-user", remote.user)
+            set_input("cfg-remote-port", remote.port)
+            set_input("cfg-remote-key", remote.ssh_key or "")
+        nav = settings.navidrome
+        if nav is not None:
+            set_input("cfg-navidrome-url", nav.url)
+            set_input("cfg-navidrome-user", nav.user)
+            if nav.password_file:
+                self.log_line(f"Mot de passe Navidrome : {nav.password_file}")
+
+    def _input_value(self, widget_id: str) -> str:
+        return self.query_one(f"#{widget_id}", Input).value.strip()
+
+    def save_config(self) -> None:
+        input_raw = self._input_value("cfg-input-dir")
+        music_raw = self._input_value("cfg-music-dir")
+        archive_raw = self._input_value("cfg-archive-dir")
+        if not all((input_raw, music_raw, archive_raw)):
+            self.notify("Les trois dossiers locaux sont requis.", severity="error")
+            return
+        input_dir = Path(input_raw).expanduser()
+        music_dir = Path(music_raw).expanduser()
+        archive_dir = Path(archive_raw).expanduser()
+
+        current_remote = self.settings.remote if self.settings else None
+        remote = None
+        try:
+            enabled = self.query_one("#cfg-remote-enabled", Checkbox).value
+        except Exception:
+            enabled = False
+        if enabled:
+            mode = str(self.query_one("#cfg-remote-mode", Select).value or "nfs")
+            remote_path = self._input_value("cfg-remote-path")
+            remote_archive = self._input_value("cfg-remote-archive")
+            if not remote_path or not remote_archive:
+                self.notify("Les chemins distants Music et Archive sont requis.", severity="error")
+                return
+            host = self._input_value("cfg-remote-host")
+            user = self._input_value("cfg-remote-user")
+            if mode == "container" and (not host or not user):
+                self.notify("Hôte et utilisateur SSH requis en mode container.", severity="error")
+                return
+            try:
+                port = int(self._input_value("cfg-remote-port") or "2222")
+            except ValueError:
+                self.notify("Port SSH invalide.", severity="error")
+                return
+            remote = cli.RemoteSettings(
+                host=host,
+                user=user,
+                path=remote_path,
+                archive_path=remote_archive,
+                port=port,
+                ssh_key=self._input_value("cfg-remote-key") or None,
+                delete=current_remote.delete if current_remote else False,
+                scan_mode=current_remote.scan_mode if current_remote else "none",
+                mode=mode,
+            )
+
+        nav_url = self._input_value("cfg-navidrome-url")
+        nav_user = self._input_value("cfg-navidrome-user")
+        current_nav = self.settings.navidrome if self.settings else None
+        navidrome = None
+        if nav_url or nav_user:
+            if not nav_url or not nav_user:
+                self.notify("URL et utilisateur Navidrome sont requis ensemble.", severity="error")
+                return
+            password = self._input_value("cfg-navidrome-password")
+            password_file = current_nav.password_file if current_nav else None
+            if password:
+                target = self.app_dir / "config" / "navidrome_password"
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(password, encoding="utf-8")
+                try:
+                    target.chmod(0o600)
+                except OSError:
+                    pass
+                password_file = str(target)
+            navidrome = cli.NavidromeSettings(
+                url=nav_url,
+                user=nav_user,
+                password_file=password_file,
+                client=current_nav.client if current_nav else "music-forge",
+            )
+
+        keep_tags = self.settings.keep_tags if self.settings else cli.DEFAULT_KEEP_TAGS
+        settings = cli.Settings(
+            input_dir.resolve(),
+            music_dir.resolve(),
+            archive_dir.resolve(),
+            keep_tags=keep_tags,
+            remote=remote,
+            navidrome=navidrome,
+        )
+        try:
+            cli.save_settings(self.app_dir, settings)
+        except cli.ConfigError as exc:
+            self.notify(str(exc), severity="error")
+            return
+        self.settings = settings
+        self.notify("Configuration enregistrée.", severity="information")
+        self.log_line(f"Configuration enregistrée : {cli.config_path(self.app_dir)}")
+        self.load_index()
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        if event.button.id == "config-save":
+            self.save_config()
+
+    def action_refresh_navidrome(self) -> None:
+        self._start_action("navidrome", ["--refresh-navidrome"], "Scan Navidrome...")
 
     def load_index(self) -> None:
         if not self.database.is_file():

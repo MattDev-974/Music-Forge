@@ -3,9 +3,10 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
-from textual.widgets import TabbedContent
+from textual.widgets import Checkbox, Input, Select, TabbedContent
 
 import music_forge.tui.app as tui_app
+from music_forge import cli
 from music_forge.library import db as library_db
 from music_forge.remote import RemoteInventory
 from music_forge.tui.app import ConfirmScreen, MusicForgeApp
@@ -148,3 +149,32 @@ def test_tui_remote_delete_needs_double_confirmation(tmp_path: Path, monkeypatch
             assert calls[0][1]["confirm_count"] == 2
 
     asyncio.run(run())
+
+
+def test_tui_saves_nfs_configuration(tmp_path: Path) -> None:
+    _setup_app_dir(tmp_path)
+
+    async def run() -> None:
+        app = MusicForgeApp(app_dir=tmp_path, auto_scan=False)
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            app.query_one("#cfg-remote-enabled", Checkbox).value = True
+            app.query_one("#cfg-remote-mode", Select).value = "nfs"
+            app.query_one("#cfg-remote-path", Input).value = str(tmp_path / "pi" / "Music")
+            app.query_one("#cfg-remote-archive", Input).value = str(tmp_path / "pi" / "Archive")
+            app.query_one("#cfg-navidrome-url", Input).value = "http://pi:4533"
+            app.query_one("#cfg-navidrome-user", Input).value = "admin"
+            app.query_one("#cfg-navidrome-password", Input).value = "secret"
+            app.save_config()
+            await pilot.pause()
+
+    asyncio.run(run())
+    settings = cli.load_settings(tmp_path)
+    assert settings is not None
+    assert settings.remote is not None
+    assert settings.remote.mode == "nfs"
+    assert settings.remote.path == str(tmp_path / "pi" / "Music")
+    assert settings.navidrome is not None
+    password_file = Path(settings.navidrome.password_file or "")
+    assert password_file.is_file()
+    assert password_file.read_text(encoding="utf-8") == "secret"

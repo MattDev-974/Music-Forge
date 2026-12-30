@@ -38,9 +38,8 @@ else
 fi
 
 cp LICENSE THIRD_PARTY_LICENSES.md README.md CHANGELOG.md dist/MusicForge/
-mkdir -p dist/MusicForge/config dist/MusicForge/scripts
+mkdir -p dist/MusicForge/config
 cp config/settings.example.toml dist/MusicForge/config/settings.example.toml
-cp scripts/start-webdav.sh dist/MusicForge/scripts/start-webdav.sh
 
 echo "Build terminé : dist/MusicForge/"
 echo "FFmpeg n'est pas embarqué : installez ffmpeg/ffprobe dans le PATH."

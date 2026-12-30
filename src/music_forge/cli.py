@@ -27,8 +27,10 @@ from . import importer as engine
 from .library import db as library_db
 from .media import TAGS_A_CONSERVER as DEFAULT_KEEP_TAGS
 from .navidrome import NavidromeSettings
+from .navidrome import scan as scan_navidrome
 from .remote import (
     CONFLICT_MODES,
+    REMOTE_MODES,
     SCAN_MODES,
     RemoteSettings,
     delete_album,
@@ -139,14 +141,22 @@ def load_settings(app_dir: Path) -> Settings | None:
         if not isinstance(remote_data, dict):
             raise ConfigError("La section [remote] est invalide.")
         if remote_data.get("enabled", False):
-            host = remote_data.get("host")
-            user = remote_data.get("user")
+            mode = remote_data.get("mode", "container")
+            if mode not in REMOTE_MODES:
+                raise ConfigError(f"mode doit être : {', '.join(sorted(REMOTE_MODES))}.")
+            host = remote_data.get("host", "")
+            user = remote_data.get("user", "")
             path = remote_data.get("path", "/music")
             archive_path = remote_data.get("archive_path", "/archive")
-            if not isinstance(host, str) or not host.strip():
-                raise ConfigError("Le champ « host » de [remote] est absent.")
-            if not isinstance(user, str) or not user.strip():
-                raise ConfigError("Le champ « user » de [remote] est absent.")
+            if mode == "container":
+                if not isinstance(host, str) or not host.strip():
+                    raise ConfigError("Le champ « host » de [remote] est absent.")
+                if not isinstance(user, str) or not user.strip():
+                    raise ConfigError("Le champ « user » de [remote] est absent.")
+            if not isinstance(host, str):
+                host = ""
+            if not isinstance(user, str):
+                user = ""
             if not isinstance(path, str) or not path.strip():
                 raise ConfigError("Le champ « path » de [remote] est absent.")
             if not isinstance(archive_path, str) or not archive_path.strip():
@@ -166,6 +176,7 @@ def load_settings(app_dir: Path) -> Settings | None:
                 path=path.strip(),
                 archive_path=archive_path.strip(),
                 port=port,
+                mode=mode,
                 ssh_key=ssh_key.strip() if isinstance(ssh_key, str) and ssh_key.strip() else None,
                 delete=bool(remote_data.get("delete", False)),
                 scan_mode=scan_mode,
@@ -194,6 +205,37 @@ def load_settings(app_dir: Path) -> Settings | None:
             client=client.strip(),
         )
     return Settings(*values, keep_tags=keep_tags, remote=remote, navidrome=navidrome)
+
+
+def settings_from_env() -> Settings | None:
+    """Configuration serveur via variables d'environnement (Docker/Portainer)."""
+    input_dir = os.environ.get("MUSIC_FORGE_INPUT_DIR")
+    music_dir = os.environ.get("MUSIC_FORGE_MUSIC_DIR")
+    archive_dir = os.environ.get("MUSIC_FORGE_ARCHIVE_DIR")
+    if not all((input_dir, music_dir, archive_dir)):
+        return None
+    keep_tags_env = os.environ.get("MUSIC_FORGE_KEEP_TAGS")
+    if keep_tags_env:
+        keep_tags = tuple(tag.strip().lower() for tag in keep_tags_env.split(",") if tag.strip())
+    else:
+        keep_tags = DEFAULT_KEEP_TAGS
+    navidrome = None
+    url = os.environ.get("MUSIC_FORGE_NAVIDROME_URL")
+    user = os.environ.get("MUSIC_FORGE_NAVIDROME_USER")
+    if url and user:
+        navidrome = NavidromeSettings(
+            url=url,
+            user=user,
+            password_file=None,
+            client=os.environ.get("MUSIC_FORGE_NAVIDROME_CLIENT", "music-forge"),
+        )
+    return Settings(
+        Path(input_dir).expanduser().resolve(),
+        Path(music_dir).expanduser().resolve(),
+        Path(archive_dir).expanduser().resolve(),
+        keep_tags=keep_tags,
+        navidrome=navidrome,
+    )
 
 
 def save_settings(app_dir: Path, settings: Settings) -> None:
@@ -230,12 +272,16 @@ def save_settings(app_dir: Path, settings: Settings) -> None:
         content += (
             "\n[remote]\n"
             "enabled = true\n"
-            f"host = {toml_string(remote.host)}\n"
-            f"user = {toml_string(remote.user)}\n"
-            f"port = {remote.port}\n"
+            f"mode = {toml_string(remote.mode)}\n"
             f"path = {toml_string(remote.path)}\n"
             f"archive_path = {toml_string(remote.archive_path)}\n"
         )
+        if remote.mode == "container":
+            content += (
+                f"host = {toml_string(remote.host)}\n"
+                f"user = {toml_string(remote.user)}\n"
+                f"port = {remote.port}\n"
+            )
         if remote.ssh_key:
             content += f"ssh_key = {toml_string(remote.ssh_key)}\n"
         content += (
@@ -310,8 +356,11 @@ def print_configuration(settings: Settings, app_dir: Path) -> None:
     if settings.remote is None:
         print("  Distant          : non configuré")
     else:
-        print(f"  Distant          : {settings.remote.user}@{settings.remote.host}:{settings.remote.path}")
-        print(f"                     scan={settings.remote.scan_mode} delete={settings.remote.delete}")
+        if settings.remote.mode == "nfs":
+            print(f"  Distant          : NFS {settings.remote.path}")
+        else:
+            print(f"  Distant          : {settings.remote.user}@{settings.remote.host}:{settings.remote.path}")
+        print(f"                     mode={settings.remote.mode} scan={settings.remote.scan_mode} delete={settings.remote.delete}")
     if settings.navidrome is None:
         print("  Navidrome API    : non configurée")
     else:
@@ -520,8 +569,11 @@ def show_config(app_dir: Path) -> int:
     if settings.remote is None:
         print("  Distant          : non configuré")
     else:
-        print(f"  Distant          : {settings.remote.user}@{settings.remote.host}:{settings.remote.path}")
-        print(f"                     scan={settings.remote.scan_mode} delete={settings.remote.delete}")
+        if settings.remote.mode == "nfs":
+            print(f"  Distant          : NFS {settings.remote.path}")
+        else:
+            print(f"  Distant          : {settings.remote.user}@{settings.remote.host}:{settings.remote.path}")
+        print(f"                     mode={settings.remote.mode} scan={settings.remote.scan_mode} delete={settings.remote.delete}")
     if settings.navidrome is None:
         print("  Navidrome API    : non configurée")
     else:
@@ -1095,6 +1147,7 @@ def build_parser() -> argparse.ArgumentParser:
                         help="avec --list-albums, afficher seulement les archives manquantes/obsolètes")
     parser.add_argument("--status", action="store_true", help="afficher le résumé de l'index")
     parser.add_argument("--doctor", action="store_true", help="diagnostic de l'installation")
+    parser.add_argument("--refresh-navidrome", action="store_true", help="déclencher le scan Navidrome via l'API")
     parser.add_argument("--remote-scan", action="store_true", help="lister la bibliothèque distante en SSH")
     parser.add_argument("--remote-delete", default=None, metavar="ARTISTE/ALBUM",
                         help="supprimer un album distant (double confirmation)")
@@ -1130,7 +1183,10 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    raw_args = list(sys.argv[1:] if argv is None else argv)
+    if not raw_args and sys.stdin.isatty():
+        return open_tui()
+    args = build_parser().parse_args(raw_args)
     app_dir = get_app_dir()
     try:
         ensure_internal_dirs(app_dir)
@@ -1156,6 +1212,9 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         settings = None
 
+    if settings is None and not args.configure:
+        settings = settings_from_env()
+
     if args.configure:
         new_settings = configure(app_dir, settings)
         if new_settings is None:
@@ -1177,6 +1236,7 @@ def main(argv: list[str] | None = None) -> int:
             or args.sync_album
             or args.watch
             or args.watch_once
+            or args.refresh_navidrome
         ):
             print(f"[ERREUR] Aucune configuration. Lancez d'abord « {APP_SHORT} --configure ».")
             return 1
@@ -1185,6 +1245,12 @@ def main(argv: list[str] | None = None) -> int:
             return 1
 
     engine.core.TAGS_A_CONSERVER = settings.keep_tags
+
+    if args.refresh_navidrome:
+        if settings.navidrome is None:
+            print("[ERREUR] Aucune configuration [navidrome].")
+            return 1
+        return scan_navidrome(settings.navidrome)
 
     try:
         ensure_external_dirs(settings)
@@ -1228,13 +1294,16 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         database = library_db.db_path(app_dir)
         if args.remote_delete:
-            return delete_album(
+            code = delete_album(
                 settings.remote,
                 args.remote_delete,
                 db_path=database if database.is_file() else None,
                 dry_run=args.dry_run,
                 assume_yes=args.yes,
             )
+            if code == 0 and not args.dry_run and settings.remote.mode == "nfs" and settings.navidrome is not None:
+                scan_navidrome(settings.navidrome)
+            return code
         report = library_db.scan(
             settings.music_dir,
             settings.archive_dir,
@@ -1265,7 +1334,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"[ERREUR] Album hors bibliothèque : {album_path}")
                 return 1
             delete = args.sync_delete or settings.remote.delete
-            return sync_albums(
+            code = sync_albums(
                 settings.music_dir,
                 settings.remote,
                 [album_path],
@@ -1275,6 +1344,9 @@ def main(argv: list[str] | None = None) -> int:
                 assume_yes=args.yes,
                 bwlimit=args.bwlimit,
             )
+            if code == 0 and not args.dry_run and settings.remote.mode == "nfs" and settings.navidrome is not None:
+                scan_navidrome(settings.navidrome)
+            return code
         mode = "push" if args.push else ("pull" if args.pull else "sync")
         delete = args.sync_delete or settings.remote.delete
         if delete and not args.dry_run and not args.yes:
@@ -1307,6 +1379,8 @@ def main(argv: list[str] | None = None) -> int:
                 database,
             )
             library_db.update_remote_scan(database, inventory.albums)
+            if settings.remote.mode == "nfs" and settings.navidrome is not None:
+                scan_navidrome(settings.navidrome)
         return code
 
     if args.rebuild_archives and args.verify_archives:

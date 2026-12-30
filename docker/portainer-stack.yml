@@ -1,0 +1,57 @@
+# Stack Portainer — serveur Music Forge sans NAS.
+#
+# Préparation unique sur le Raspberry Pi :
+#   sudo mkdir -p /srv/music/{Inbox,Music,Archive,.music-forge}
+#   sudo chown -R 1000:1000 /srv/music
+#
+# Variables à définir dans Portainer :
+#   NAVIDROME_URL=http://192.168.1.50:4533
+#   NAVIDROME_USER=admin
+#   NAVIDROME_PASSWORD=mot-de-passe-admin
+#   WEBDAV_USER=music
+#   WEBDAV_PASS=mot-de-passe-webdav
+#
+# Navidrome doit monter /srv/music/Music sur /music:ro.
+
+services:
+  music-forge-worker:
+    image: ghcr.io/mattdev-974/music-forge-server:v1.6.0
+    container_name: music-forge-worker
+    restart: unless-stopped
+    user: "1000:1000"
+    environment:
+      MUSIC_FORGE_APP_DIR: /data
+      MUSIC_FORGE_INPUT_DIR: /srv/music/Inbox
+      MUSIC_FORGE_MUSIC_DIR: /srv/music/Music
+      MUSIC_FORGE_ARCHIVE_DIR: /srv/music/Archive
+      MUSIC_FORGE_NAVIDROME_URL: ${NAVIDROME_URL}
+      MUSIC_FORGE_NAVIDROME_USER: ${NAVIDROME_USER:-admin}
+      NAVIDROME_PASSWORD: ${NAVIDROME_PASSWORD}
+    volumes:
+      - /srv/music:/srv/music
+      - /srv/music/.music-forge:/data
+    healthcheck:
+      test: ["CMD-SHELL", "pgrep -f 'music-forge --watch' >/dev/null"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+
+  music-webdav:
+    image: rclone/rclone:1.76.1
+    container_name: music-webdav
+    restart: unless-stopped
+    user: "1000:1000"
+    command:
+      - serve
+      - webdav
+      - /srv/music/Inbox
+      - --addr
+      - ":8080"
+      - --user
+      - ${WEBDAV_USER}
+      - --pass
+      - ${WEBDAV_PASS}
+    ports:
+      - "8080:8080"
+    volumes:
+      - /srv/music:/srv/music
